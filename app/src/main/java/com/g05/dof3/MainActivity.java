@@ -16,9 +16,10 @@ import androidx.appcompat.app.AppCompatActivity;
  *
  * 功能：
  * 1. 从 icm42688p IMU 传感器读取加速度+陀螺仪
- * 2. Madgwick AHRS 滤波计算 3DOF 姿态 (Roll/Pitch/Yaw)
+ * 2. Monado 风格 3DOF 姿态融合（条件性重力修正）
  * 3. 支持"校准正前方"——记录当前方向为参考
  * 4. 可视化显示：无论眼镜怎么转，红色瞄准点始终指向原方向
+ * 5. 陀螺仪启动时自动偏置校准 + 运行时手动触发
  */
 public class MainActivity extends AppCompatActivity
         implements IMUManager.IMUListener {
@@ -28,8 +29,8 @@ public class MainActivity extends AppCompatActivity
     // IMU 管理
     private IMUManager imuManager;
 
-    // 姿态融合
-    private MadgwickAHRS ahrs;
+    // 3DOF 姿态解算器（Monado 风格）
+    private Imu3Dof imu3dof;
 
     // UI
     private PoseCanvasView poseCanvas;
@@ -75,10 +76,9 @@ public class MainActivity extends AppCompatActivity
         imuManager.setListener(this);
         imuManager.setNotifyInterval(1); // 每帧都通知
 
-        // 初始化姿态解算器
-        ahrs = new MadgwickAHRS();
-        ahrs.setSampleRate(200.0f);
-        ahrs.setAutoCalibrate(true);
+        // 初始化 3DOF 姿态解算器（Monado 风格）
+        imu3dof = new Imu3Dof();
+        imu3dof.setAutoCalibrate(true);
 
         // 初始化 UI
         initViews();
@@ -124,8 +124,8 @@ public class MainActivity extends AppCompatActivity
         imuManager.setGyroFS(2000);
         imuManager.setGyroHz(200);
 
-        // 重置 AHRS (重新校准陀螺仪偏置)
-        ahrs.reset();
+        // 重置姿态解算器（重新校准陀螺仪偏置）
+        imu3dof.reset();
 
         imuManager.startReading();
         isRunning = true;
@@ -163,7 +163,7 @@ public class MainActivity extends AppCompatActivity
         }
 
         // 检查是否已完成陀螺仪校准
-        if (!ahrs.isCalibrationComplete()) {
+        if (!imu3dof.isCalibrationComplete()) {
             Toast.makeText(this, "等待陀螺仪校准完成...", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -171,9 +171,6 @@ public class MainActivity extends AppCompatActivity
         // 取当前姿态作为参考
         poseCanvas.calibrateForward();
         Toast.makeText(this, "校准成功 ✓ 正前方已记录", Toast.LENGTH_SHORT).show();
-
-        // 同时重置 AHRS 偏航角 (可选)
-        // 注：不重置 AHRS, 只记录参考值
 
         Log.d(TAG, "Forward calibrated: Roll=" + latestRoll +
             " Pitch=" + latestPitch + " Yaw=" + latestYaw);
@@ -185,8 +182,8 @@ public class MainActivity extends AppCompatActivity
     private void resetAll() {
         if (isRunning) {
             // 重新校准陀螺仪
-            ahrs.reset();
-            ahrs.setAutoCalibrate(true);
+            imu3dof.reset();
+            imu3dof.setAutoCalibrate(true);
         }
         poseCanvas.resetCalibration();
         Toast.makeText(this, "已重置", Toast.LENGTH_SHORT).show();
@@ -214,11 +211,10 @@ public class MainActivity extends AppCompatActivity
 
         // 校准中的状态提示
         if (isRunning) {
-            String extra = "";
-            if (ahrs.isCalibrating()) {
-                int progress = ahrs.getCalibrationProgress();
-                extra = " [陀螺仪校准中 " + progress + "%]";
-                tvStatus.setText("校准中" + extra);
+            if (imu3dof.isCalibrating()) {
+                int progress = imu3dof.getCalibrationProgress();
+                tvStatus.setText("陀螺仪校准 " + progress + "%");
+                tvStatus.setTextColor(0xFFFFA500);
             } else {
                 tvStatus.setText("运行中");
                 tvStatus.setTextColor(0xFF4CAF50);
@@ -235,11 +231,14 @@ public class MainActivity extends AppCompatActivity
                                float accX, float accY, float accZ,
                                float gyroX, float gyroY, float gyroZ) {
 
-        // 送入 Madgwick 滤波器
-        ahrs.update(gyroX, gyroY, gyroZ, accX, accY, accZ);
+        // 转换为纳秒时间戳
+        long timestampNs = sec * 1_000_000_000L + usec * 1000L;
+
+        // 送入 Monado 风格 3DOF 融合器
+        imu3dof.update(timestampNs, accX, accY, accZ, gyroX, gyroY, gyroZ);
 
         // 读取当前姿态
-        float[] euler = ahrs.getEulerAnglesDeg();
+        float[] euler = imu3dof.getEulerAnglesDeg();
         latestRoll = euler[0];
         latestPitch = euler[1];
         latestYaw = euler[2];
