@@ -1,0 +1,264 @@
+package com.g05.dof3;
+
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.View;
+import android.widget.Button;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+/**
+ * G05-3DOF 姿态解算 Demo
+ *
+ * 功能：
+ * 1. 从 icm42688p IMU 传感器读取加速度+陀螺仪
+ * 2. Madgwick AHRS 滤波计算 3DOF 姿态 (Roll/Pitch/Yaw)
+ * 3. 支持"校准正前方"——记录当前方向为参考
+ * 4. 可视化显示：无论眼镜怎么转，红色瞄准点始终指向原方向
+ */
+public class MainActivity extends AppCompatActivity
+        implements IMUManager.IMUListener {
+
+    private static final String TAG = "G05-3DOF";
+
+    // IMU 管理
+    private IMUManager imuManager;
+
+    // 姿态融合
+    private MadgwickAHRS ahrs;
+
+    // UI
+    private PoseCanvasView poseCanvas;
+    private TextView tvAttitude, tvStatus;
+    private Button btnToggle, btnCalibrate, btnReset;
+
+    // 状态
+    private boolean isRunning = false;
+
+    // Handler for UI updates
+    private Handler uiHandler;
+
+    // UI 更新速率 (受 IMU 200Hz 约束, UI 50fps 足够)
+    private static final int UI_UPDATE_MS = 20; // 50fps
+
+    private Runnable uiUpdateRunnable;
+
+    // 最近一次的姿态数据 (线程安全)
+    private volatile float latestRoll = 0.0f;
+    private volatile float latestPitch = 0.0f;
+    private volatile float latestYaw = 0.0f;
+
+    // 数据显示更新间隔
+    private int dataCounter = 0;
+    private static final int DATA_UPDATE_INTERVAL = 3; // 每3帧更新文字
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        // Full screen
+        getWindow().setFlags(
+            android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,
+            android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN
+        );
+
+        setContentView(R.layout.activity_main);
+
+        uiHandler = new Handler(Looper.getMainLooper());
+
+        // 初始化 IMU 管理器
+        imuManager = new IMUManager();
+        imuManager.setListener(this);
+        imuManager.setNotifyInterval(1); // 每帧都通知
+
+        // 初始化姿态解算器
+        ahrs = new MadgwickAHRS();
+        ahrs.setSampleRate(200.0f);
+        ahrs.setAutoCalibrate(true);
+
+        // 初始化 UI
+        initViews();
+
+        // 启动UI更新循环
+        uiUpdateRunnable = new Runnable() {
+            @Override
+            public void run() {
+                updatePoseDisplay();
+                uiHandler.postDelayed(this, UI_UPDATE_MS);
+            }
+        };
+        uiHandler.post(uiUpdateRunnable);
+    }
+
+    private void initViews() {
+        poseCanvas = findViewById(R.id.pose_canvas);
+        tvAttitude = findViewById(R.id.tv_attitude);
+        tvStatus = findViewById(R.id.tv_status);
+
+        btnToggle = findViewById(R.id.btn_toggle);
+        btnCalibrate = findViewById(R.id.btn_calibrate);
+        btnReset = findViewById(R.id.btn_reset);
+
+        btnToggle.setOnClickListener(v -> toggleIMU());
+        btnCalibrate.setOnClickListener(v -> calibrateForward());
+        btnReset.setOnClickListener(v -> resetAll());
+    }
+
+    private void toggleIMU() {
+        if (isRunning) {
+            stopIMU();
+        } else {
+            startIMU();
+        }
+    }
+
+    private void startIMU() {
+        // 开启 IMU 硬件
+        imuManager.enableDevice();
+        imuManager.setAccelFS(4);
+        imuManager.setAccelHz(200);
+        imuManager.setGyroFS(2000);
+        imuManager.setGyroHz(200);
+
+        // 重置 AHRS (重新校准陀螺仪偏置)
+        ahrs.reset();
+
+        imuManager.startReading();
+        isRunning = true;
+
+        btnToggle.setText("停止");
+        btnToggle.setBackgroundTintList(
+            android.content.res.ColorStateList.valueOf(0xFFF44336));
+        tvStatus.setText("运行中");
+        tvStatus.setTextColor(0xFF4CAF50);
+
+        Log.d(TAG, "IMU started");
+    }
+
+    private void stopIMU() {
+        imuManager.stopReading();
+        imuManager.disableDevice();
+        isRunning = false;
+
+        btnToggle.setText("启动");
+        btnToggle.setBackgroundTintList(
+            android.content.res.ColorStateList.valueOf(0xFF4CAF50));
+        tvStatus.setText("已停止");
+        tvStatus.setTextColor(0xFF888888);
+
+        Log.d(TAG, "IMU stopped");
+    }
+
+    /**
+     * 校准当前方向为"正前方"
+     */
+    private void calibrateForward() {
+        if (!isRunning) {
+            Toast.makeText(this, "请先启动 IMU", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        // 检查是否已完成陀螺仪校准
+        if (!ahrs.isCalibrationComplete()) {
+            Toast.makeText(this, "等待陀螺仪校准完成...", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        // 取当前姿态作为参考
+        poseCanvas.calibrateForward();
+        Toast.makeText(this, "校准成功 ✓ 正前方已记录", Toast.LENGTH_SHORT).show();
+
+        // 同时重置 AHRS 偏航角 (可选)
+        // 注：不重置 AHRS, 只记录参考值
+
+        Log.d(TAG, "Forward calibrated: Roll=" + latestRoll +
+            " Pitch=" + latestPitch + " Yaw=" + latestYaw);
+    }
+
+    /**
+     * 重置所有状态
+     */
+    private void resetAll() {
+        if (isRunning) {
+            // 重新校准陀螺仪
+            ahrs.reset();
+            ahrs.setAutoCalibrate(true);
+        }
+        poseCanvas.resetCalibration();
+        Toast.makeText(this, "已重置", Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * UI 更新 (每 20ms)
+     */
+    private void updatePoseDisplay() {
+        // 从 volatile 读取最新数据, 更新画布
+        poseCanvas.updateAttitude(latestRoll, latestPitch, latestYaw);
+
+        // 更新文字显示 (降低频率)
+        dataCounter++;
+        if (dataCounter >= DATA_UPDATE_INTERVAL) {
+            dataCounter = 0;
+
+            String attText = String.format(
+                "Roll: %+.1f°  Pitch: %+.1f°  Yaw: %+.1f°",
+                latestRoll, latestPitch, latestYaw);
+
+            String calibMark = poseCanvas.isCalibrated() ? " ●" : " ○";
+            tvAttitude.setText(attText + calibMark);
+        }
+
+        // 校准中的状态提示
+        if (isRunning) {
+            String extra = "";
+            if (ahrs.isCalibrating()) {
+                int progress = ahrs.getCalibrationProgress();
+                extra = " [陀螺仪校准中 " + progress + "%]";
+                tvStatus.setText("校准中" + extra);
+            } else {
+                tvStatus.setText("运行中");
+                tvStatus.setTextColor(0xFF4CAF50);
+            }
+        }
+    }
+
+    // =====================
+    // IMU 数据回调 (工作线程)
+    // =====================
+
+    @Override
+    public void onDataReceived(long sec, long usec,
+                               float accX, float accY, float accZ,
+                               float gyroX, float gyroY, float gyroZ) {
+
+        // 送入 Madgwick 滤波器
+        ahrs.update(gyroX, gyroY, gyroZ, accX, accY, accZ);
+
+        // 读取当前姿态
+        float[] euler = ahrs.getEulerAnglesDeg();
+        latestRoll = euler[0];
+        latestPitch = euler[1];
+        latestYaw = euler[2];
+    }
+
+    @Override
+    public void onError(String error) {
+        Log.e(TAG, "IMU Error: " + error);
+        uiHandler.post(() -> {
+            tvStatus.setText("错误");
+            tvStatus.setTextColor(0xFFF44336);
+            Toast.makeText(MainActivity.this, "IMU: " + error, Toast.LENGTH_LONG).show();
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        uiHandler.removeCallbacks(uiUpdateRunnable);
+        stopIMU();
+    }
+}
