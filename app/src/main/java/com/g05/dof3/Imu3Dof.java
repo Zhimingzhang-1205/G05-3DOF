@@ -29,7 +29,7 @@ public class Imu3Dof {
 
     // ── 重力修正（Madgwick 风格） ──
     private boolean gravEnabled = true;
-    private static final float BETA = 0.15f; // 修正增益（越大修正越快，0.1~0.3 较合适）
+    private static final float BETA = 0.3f; // 修正增益（增大以对付漂移）
 
     // ── 陀螺仪偏置 ──
     private float biasX, biasY, biasZ;

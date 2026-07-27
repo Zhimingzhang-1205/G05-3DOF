@@ -200,7 +200,7 @@ public class PoseCanvasView extends View {
         }
 
         float sensitivity = 10.0f;
-        targetX = cx - relYaw * sensitivity;
+        targetX = cx + relYaw * sensitivity;
         targetY = cy + relPitch * sensitivity;
 
         float maxR = Math.min(getWidth(), getHeight()) * 0.45f;
@@ -340,7 +340,7 @@ public class PoseCanvasView extends View {
         canvas.drawLine(centerPx, topY - 4, centerPx, topY + 10, compassPaint);
 
         if (calibrated) {
-            float refPx = leftX + (-relYaw + 90) / 180f * compassW;
+            float refPx = leftX + (relYaw + 90) / 180f * compassW;
             refPx = Math.max(leftX + 4, Math.min(leftX + compassW - 4, refPx));
             Paint diamond = new Paint();
             diamond.setColor(0xFFFF4444);
