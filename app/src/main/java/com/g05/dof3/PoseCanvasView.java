@@ -230,13 +230,13 @@ public class PoseCanvasView extends View {
         int arrowLen = 60;
         int arrowMargin = 80;
 
-        arrowPaint.setColor(0x88FFFFFF);
+        arrowPaint.setColor(0xDDFFFFFF);
         arrowPaint.setStrokeWidth(3);
         arrowPaint.setTextSize(16);
         arrowPaint.setFakeBoldText(false);
 
         // 上箭头 (↑)
-        arrowPaint.setColor(relPitch < -3 ? 0xFFFF4444 : 0x44FFFFFF);
+        arrowPaint.setColor(relPitch < -3 ? 0xFFFF4444 : 0xAAFFFFFF);
         canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx, cy - arrowMargin, arrowPaint);
         canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx - 15, cy - arrowMargin - arrowLen + 20, arrowPaint);
         canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx + 15, cy - arrowMargin - arrowLen + 20, arrowPaint);
@@ -245,14 +245,14 @@ public class PoseCanvasView extends View {
         canvas.drawText(String.format("P:%.1f", relPitch), cx - tw / 2, cy - arrowMargin - 15, arrowPaint);
 
         // 下箭头 (↓)
-        arrowPaint.setColor(relPitch > 3 ? 0xFFFF4444 : 0x44FFFFFF);
+        arrowPaint.setColor(relPitch > 3 ? 0xFFFF4444 : 0xAAFFFFFF);
         canvas.drawLine(cx, cy + arrowMargin, cx, cy + arrowMargin + arrowLen, arrowPaint);
         canvas.drawLine(cx, cy + arrowMargin + arrowLen, cx - 15, cy + arrowMargin + arrowLen - 20, arrowPaint);
         canvas.drawLine(cx, cy + arrowMargin + arrowLen, cx + 15, cy + arrowMargin + arrowLen - 20, arrowPaint);
         canvas.drawText("下 (低头)", cx - tw / 2, cy + arrowMargin + arrowLen + 20, arrowPaint);
 
         // 左箭头 (←)
-        arrowPaint.setColor(relYaw < -3 ? 0xFFFF4444 : 0x44FFFFFF);
+        arrowPaint.setColor(relYaw < -3 ? 0xFFFF4444 : 0xAAFFFFFF);
         canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin, cy, arrowPaint);
         canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin - arrowLen + 20, cy - 15, arrowPaint);
         canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin - arrowLen + 20, cy + 15, arrowPaint);
@@ -261,42 +261,42 @@ public class PoseCanvasView extends View {
         canvas.drawText(String.format("Y:%.1f", relYaw), cx - arrowMargin - 80, cy + 20, arrowPaint);
 
         // 右箭头 (→)
-        arrowPaint.setColor(relYaw > 3 ? 0xFFFF4444 : 0x44FFFFFF);
+        arrowPaint.setColor(relYaw > 3 ? 0xFFFF4444 : 0xAAFFFFFF);
         canvas.drawLine(cx + arrowMargin, cy, cx + arrowMargin + arrowLen, cy, arrowPaint);
         canvas.drawLine(cx + arrowMargin + arrowLen, cy, cx + arrowMargin + arrowLen - 20, cy - 15, arrowPaint);
         canvas.drawLine(cx + arrowMargin + arrowLen, cy, cx + arrowMargin + arrowLen - 20, cy + 15, arrowPaint);
         canvas.drawText("右 (向右看)", cx + arrowMargin + arrowLen + 5, cy + 5, arrowPaint);
 
         // 原始陀螺仪数据显示
-        arrowPaint.setColor(0x88FFFFFF);
+        arrowPaint.setColor(0xDDFFFFFF);
         arrowPaint.setTextSize(13);
         arrowPaint.setFakeBoldText(false);
         canvas.drawText(String.format("陀螺仪 X:%.2f Y:%.2f Z:%.2f", rawGx, rawGy, rawGz), 10, cy + 100, arrowPaint);
 
-        // 底部提示
-        arrowPaint.setColor(0xAA44FF44);
-        arrowPaint.setTextSize(18);
+        // 底部提示（避开底部控制栏区域：640x480 下约 y>430 被遮挡）
+        arrowPaint.setColor(0xFF44FF44);
         arrowPaint.setFakeBoldText(true);
         String msg = "→ 朝上下左右转头观察方向 ←";
-        tw2 = arrowPaint.measureText(msg);
-        canvas.drawText(msg, cx - tw2 / 2, getHeight() - 40, arrowPaint);
-        arrowPaint.setTextSize(14);
+        arrowPaint.setTextSize(18);
+        float tw3 = arrowPaint.measureText(msg);
+        canvas.drawText(msg, cx - tw3 / 2, getHeight() - 80, arrowPaint);
         msg = "静止后点击「校准」";
-        tw2 = arrowPaint.measureText(msg);
-        canvas.drawText(msg, cx - tw2 / 2, getHeight() - 18, arrowPaint);
+        arrowPaint.setTextSize(14);
+        tw3 = arrowPaint.measureText(msg);
+        canvas.drawText(msg, cx - tw3 / 2, getHeight() - 58, arrowPaint);
     }
 
     private void drawCrosshair(Canvas canvas, float cx, float cy) {
         int len = 16;
         int gap = 4;
         axisPaint.setStrokeWidth(1);
-        axisPaint.setColor(0x88FFFFFF);
+        axisPaint.setColor(0xCCFFFFFF);
         canvas.drawLine(cx - len - gap, cy, cx - gap, cy, axisPaint);
         canvas.drawLine(cx + gap, cy, cx + len + gap, cy, axisPaint);
         canvas.drawLine(cx, cy - len - gap, cx, cy - gap, axisPaint);
         canvas.drawLine(cx, cy + gap, cx, cy + len + gap, axisPaint);
         axisPaint.setStyle(Paint.Style.FILL);
-        axisPaint.setColor(0x88FFFFFF);
+        axisPaint.setColor(0xCCFFFFFF);
         canvas.drawCircle(cx, cy, 2, axisPaint);
         axisPaint.setStyle(Paint.Style.STROKE);
     }
@@ -307,7 +307,7 @@ public class PoseCanvasView extends View {
         float leftX = (getWidth() - compassW) / 2f;
 
         compassPaint.setStrokeWidth(1);
-        compassPaint.setColor(0x33FFFFFF);
+        compassPaint.setColor(0xDDFFFFFF);
         canvas.drawLine(leftX, topY, leftX + compassW, topY, compassPaint);
 
         int markerInterval = 15;
@@ -315,7 +315,7 @@ public class PoseCanvasView extends View {
             float px = leftX + (deg + 90) / 180f * compassW;
             boolean isMajor = (deg % 45 == 0);
             compassPaint.setStrokeWidth(isMajor ? 2 : 1);
-            compassPaint.setColor(isMajor ? 0x88FFFFFF : 0x44FFFFFF);
+            compassPaint.setColor(isMajor ? 0xDDFFFFFF : 0x99FFFFFF);
             float tickLen = isMajor ? 8 : 4;
             canvas.drawLine(px, topY, px, topY + tickLen, compassPaint);
             if (isMajor && deg != 0) {
@@ -326,7 +326,7 @@ public class PoseCanvasView extends View {
         }
 
         compassPaint.setStrokeWidth(2);
-        compassPaint.setColor(0xAA44FF44);
+        compassPaint.setColor(0xFF44FF44);
         float centerPx = leftX + 90f / 180f * compassW;
         canvas.drawLine(centerPx, topY - 4, centerPx, topY + 10, compassPaint);
 
@@ -347,7 +347,7 @@ public class PoseCanvasView extends View {
             canvas.drawPath(path, diamond);
         }
 
-        compassPaint.setColor(0x88FFFFFF);
+        compassPaint.setColor(0xDDFFFFFF);
         compassPaint.setTextSize(11);
         String yawLabel = String.format("Y:%.0f°", relYaw);
         float tw = compassPaint.measureText(yawLabel);
@@ -360,7 +360,7 @@ public class PoseCanvasView extends View {
 
     private void drawReferenceMarker(Canvas canvas, float cx, float cy) {
         if (!calibrated) {
-            targetPaint.setColor(0x88FFFFFF);
+            targetPaint.setColor(0xDDFFFFFF);
             targetPaint.setTextSize(15);
             String msg = "点击校准设置正前方";
             float tw = targetPaint.measureText(msg);
@@ -375,7 +375,7 @@ public class PoseCanvasView extends View {
         canvas.drawCircle(targetX, targetY, r, targetPaint);
 
         targetPaint.setStyle(Paint.Style.FILL);
-        targetPaint.setColor(0x88FF4444);
+        targetPaint.setColor(0xDDFF4444);
         canvas.drawCircle(targetX, targetY, 4, targetPaint);
 
         targetPaint.setStyle(Paint.Style.STROKE);
@@ -384,14 +384,14 @@ public class PoseCanvasView extends View {
 
         targetPaint.setStyle(Paint.Style.FILL);
         targetPaint.setTextSize(12);
-        targetPaint.setColor(0xAAFF4444);
+        targetPaint.setColor(0xFFFF4444);
         String label = "正前方";
         float tw2 = targetPaint.measureText(label);
         canvas.drawText(label, targetX - tw2 / 2, targetY - r - 6, targetPaint);
     }
 
     private void drawInfoText(Canvas canvas) {
-        infoPaint.setColor(0xAAFFFFFF);
+        infoPaint.setColor(0xFFFFFFFF);
         infoPaint.setTextSize(14);
         float bx = 8;
         float by = getHeight() - 50;
@@ -401,7 +401,7 @@ public class PoseCanvasView extends View {
             canvas.drawText(String.format("偏航: %+.1f°  俯仰: %+.1f°", relYaw, relPitch), bx, by + 16, infoPaint);
         }
         infoPaint.setTextSize(11);
-        infoPaint.setColor(0x66FFFFFF);
+        infoPaint.setColor(0xDDFFFFFF);
         canvas.drawText(String.format("B %.3f %.3f %.3f |G| %.3f", biasX, biasY, biasZ, gyroBiasedLen), bx, by + 32, infoPaint);
     }
 }
