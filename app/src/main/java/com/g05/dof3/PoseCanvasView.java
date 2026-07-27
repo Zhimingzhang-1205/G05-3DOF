@@ -170,18 +170,19 @@ public class PoseCanvasView extends View {
             rqw /= norm; rqx /= norm; rqy /= norm; rqz /= norm;
         }
 
+        // 用四元数旋转前向矢量 (0, 0, 1)，得到参考方向在当前坐标系中的指向
+        float fx = 2.0f * (rqx * rqz + rqw * rqy);   // 水平分量
+        float fy = 2.0f * (rqy * rqz - rqw * rqx);   // 垂直分量
+        float fz = 1.0f - 2.0f * (rqx * rqx + rqy * rqy); // 前方分量
+
+        // 计算屏幕偏移角度（无万向节死锁）
+        relYaw   = (float) Math.atan2(fx, fz) * 57.29578f;
+        relPitch = (float) Math.atan2(fy, fz) * 57.29578f;
+
+        // Roll 仅供显示
         relRoll  = (float) Math.atan2(
             2.0f * (rqw * rqx + rqy * rqz),
-            1.0f - 2.0f * (rqx * rqx + rqy * rqy));
-        relPitch = (float) Math.asin(
-            Math.max(-1.0f, Math.min(1.0f, 2.0f * (rqw * rqy - rqz * rqx))));
-        relYaw   = (float) Math.atan2(
-            2.0f * (rqw * rqz + rqx * rqy),
-            1.0f - 2.0f * (rqy * rqy + rqz * rqz));
-
-        relRoll  *= 57.29578f;
-        relPitch *= 57.29578f;
-        relYaw   *= 57.29578f;
+            1.0f - 2.0f * (rqx * rqx + rqy * rqy)) * 57.29578f;
 
         // 校准引导模式：上报方向数据
         if (calibrationGuide && directionLogger != null) {
@@ -200,8 +201,9 @@ public class PoseCanvasView extends View {
         }
 
         float sensitivity = 10.0f;
+        // 左转→relYaw正→红圈右移；抬头→relPitch负→红圈下移
         targetX = cx + relYaw * sensitivity;
-        targetY = cy + relPitch * sensitivity;
+        targetY = cy - relPitch * sensitivity;
 
         float maxR = Math.min(getWidth(), getHeight()) * 0.45f;
         float dx = targetX - cx;
