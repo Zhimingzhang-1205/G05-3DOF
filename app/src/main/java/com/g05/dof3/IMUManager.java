@@ -32,6 +32,10 @@ public class IMUManager implements SensorEventListener {
     private boolean hasAccel = false;
     private boolean hasGyro = false;
 
+    // 传感器轴映射（眼镜传感器安装方向通常与手机不同）
+    // true = 交换 Y/Z 轴（适用于眼镜横向安装的传感器）
+    private boolean swapYZ = true;
+
     // 时间戳（纳秒，使用 System.nanoTime 对齐）
     private long baseRealtimeMs;
     private long baseElapsedNs;
@@ -177,14 +181,32 @@ public class IMUManager implements SensorEventListener {
         latestTimestampUsec = (realtimeMs % 1000L) * 1000L;
 
         if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            latestAx = event.values[0];
-            latestAy = event.values[1];
-            latestAz = event.values[2];
+            float rawX = event.values[0];
+            float rawY = event.values[1];
+            float rawZ = event.values[2];
+            if (swapYZ) {
+                latestAx = rawX;
+                latestAy = rawZ;
+                latestAz = rawY;
+            } else {
+                latestAx = rawX;
+                latestAy = rawY;
+                latestAz = rawZ;
+            }
             hasAccel = true;
         } else if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
-            latestGx = event.values[0];
-            latestGy = event.values[1];
-            latestGz = event.values[2];
+            float rawX = event.values[0];
+            float rawY = event.values[1];
+            float rawZ = event.values[2];
+            if (swapYZ) {
+                latestGx = rawX;
+                latestGy = rawZ;
+                latestGz = rawY;
+            } else {
+                latestGx = rawX;
+                latestGy = rawY;
+                latestGz = rawZ;
+            }
             hasGyro = true;
         }
 
