@@ -26,6 +26,8 @@ public class PoseCanvasView extends View {
 
     // 原始陀螺仪数据（方向检测用）
     private float rawGx, rawGy, rawGz;
+    // 原始加速度数据（方向检测用）
+    private float rawAx, rawAy, rawAz;
 
     // 相对姿态（用于显示）
     private float relRoll, relPitch, relYaw;
@@ -121,6 +123,12 @@ public class PoseCanvasView extends View {
         this.rawGx = gx;
         this.rawGy = gy;
         this.rawGz = gz;
+    }
+
+    public void setRawAccel(float ax, float ay, float az) {
+        this.rawAx = ax;
+        this.rawAy = ay;
+        this.rawAz = az;
     }
 
     /**
@@ -267,11 +275,12 @@ public class PoseCanvasView extends View {
         canvas.drawLine(cx + arrowMargin + arrowLen, cy, cx + arrowMargin + arrowLen - 20, cy + 15, arrowPaint);
         canvas.drawText("右 (向右看)", cx + arrowMargin + arrowLen + 5, cy + 5, arrowPaint);
 
-        // 原始陀螺仪数据显示
+        // 原始陀螺仪 + 加速度数据显示
         arrowPaint.setColor(0xDDFFFFFF);
         arrowPaint.setTextSize(13);
         arrowPaint.setFakeBoldText(false);
         canvas.drawText(String.format("陀螺仪 X:%.2f Y:%.2f Z:%.2f", rawGx, rawGy, rawGz), 10, cy + 100, arrowPaint);
+        canvas.drawText(String.format("加速度 X:%.2f Y:%.2f Z:%.2f", rawAx, rawAy, rawAz), 10, cy + 120, arrowPaint);
 
         // 底部提示（避开底部控制栏区域：640x480 下约 y>430 被遮挡）
         arrowPaint.setColor(0xFF44FF44);
