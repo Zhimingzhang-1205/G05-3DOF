@@ -166,6 +166,26 @@ public class IMUManager {
         return false;
     }
 
+    /**
+     * 尝试通过 su 修复设备节点权限
+     */
+    private boolean fixDevicePermissions() {
+        try {
+            Process su = Runtime.getRuntime().exec("su");
+            DataOutputStream os = new DataOutputStream(su.getOutputStream());
+            os.writeBytes("chmod 666 " + inputDevicePath + "\n");
+            os.writeBytes("chmod 666 /dev/icm42688p_misc\n");
+            os.writeBytes("exit\n");
+            os.flush();
+            int ret = su.waitFor();
+            Log.d(TAG, "fixDevicePermissions via su returned " + ret);
+            return ret == 0;
+        } catch (Exception e) {
+            Log.w(TAG, "su not available: " + e.getMessage());
+            return false;
+        }
+    }
+
     public void startReading() {
         if (isRunning) return;
         if (inputDevicePath == null) {
@@ -175,6 +195,9 @@ public class IMUManager {
         isRunning = true;
 
         readThread = new Thread(() -> {
+            // 尝试权限修复
+            fixDevicePermissions();
+
             FileInputStream fis = null;
             try {
                 File deviceFile = new File(inputDevicePath);
