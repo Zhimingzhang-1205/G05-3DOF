@@ -71,8 +71,9 @@ public class MainActivity extends AppCompatActivity
 
         uiHandler = new Handler(Looper.getMainLooper());
 
-        // 初始化 IMU 管理器
+        // 初始化 IMU 管理器（使用 Android Sensor API）
         imuManager = new IMUManager();
+        imuManager.init(this);
         imuManager.setListener(this);
         imuManager.setNotifyInterval(1); // 每帧都通知
 

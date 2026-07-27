@@ -1,39 +1,46 @@
 package com.g05.dof3;
 
 import android.content.Context;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.util.Log;
-import java.io.*;
 
 /**
- * ICM42688P IMU 传感器管理类
- * 从 /dev/icm42688p_misc + linux input 子系统读取加速度/陀螺仪数据
- * 从 S09-MT/IMU-APP 移植并优化
+ * IMU 传感器管理类
+ * 使用 Android 标准 Sensor API，无需 root / system 权限
+ *
+ * 数据坐标系符合 Android 规范：
+ * - 加速度: m/s² (Sensor.TYPE_ACCELEROMETER)
+ * - 陀螺仪: rad/s (Sensor.TYPE_GYROSCOPE)
  */
-public class IMUManager {
-    private static final String TAG = "IMUManager";
-    private static final String INPUT_NAME = "icm42688p-input";
+public class IMUManager implements SensorEventListener {
 
-    private String inputDevicePath = null;
+    private static final String TAG = "IMUManager";
+
+    private SensorManager sensorManager;
+    private Sensor accelerometer;
+    private Sensor gyroscope;
+
     private volatile boolean isRunning = false;
     private IMUListener listener;
-    private Thread readThread;
 
-    // 原始数据缓存
-    private int rawAccX, rawAccY, rawAccZ;
-    private int rawGyroX, rawGyroY, rawGyroZ;
-    private boolean accXUpdated, accYUpdated, accZUpdated;
-    private boolean gyroXUpdated, gyroYUpdated, gyroZUpdated;
+    // 最新传感器数据
+    private float latestAx, latestAy, latestAz;
+    private float latestGx, latestGy, latestGz;
+    private boolean hasAccel = false;
+    private boolean hasGyro = false;
 
-    // 最新时间戳
-    private long lastTimestampSec = 0;
-    private long lastTimestampUsec = 0;
+    // 时间戳（纳秒，使用 System.nanoTime 对齐）
+    private long baseRealtimeMs;
+    private long baseElapsedNs;
+    private long latestTimestampSec;
+    private long latestTimestampUsec;
 
-    // 采样率配置
-    private int accelHz = 200;
-    private int gyroHz = 200;
-
-    // 通知间隔（以数据组数计）
-    private int notifyInterval = 1; // 默认每组都通知
+    // 通知间隔
+    private int notifyInterval = 1;
+    private int notifyCounter = 0;
 
     public interface IMUListener {
         void onDataReceived(long sec, long usec,
@@ -46,268 +53,161 @@ public class IMUManager {
         this.listener = listener;
     }
 
-    /**
-     * 设置通知频率
-     * @param interval 每 N 组数据通知一次
-     */
     public void setNotifyInterval(int interval) {
         this.notifyInterval = Math.max(1, interval);
     }
 
-    private String findInputDevice() {
-        try {
-            File inputClass = new File("/sys/class/input");
-            File[] devices = inputClass.listFiles();
-
-            if (devices != null) {
-                for (File device : devices) {
-                    if (device.getName().startsWith("input")) {
-                        File nameFile = new File(device, "name");
-                        if (nameFile.exists()) {
-                            BufferedReader reader = new BufferedReader(new FileReader(nameFile));
-                            String name = reader.readLine();
-                            reader.close();
-
-                            if (INPUT_NAME.equals(name)) {
-                                String devicePath = "/dev/input/" +
-                                    device.getName().replace("input", "event");
-                                Log.d(TAG, "Found IMU device: " + devicePath);
-                                return devicePath;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Fallback
-            String[] commonPaths = {
-                "/dev/input/event2", "/dev/input/event3", "/dev/input/event4"
-            };
-            for (String path : commonPaths) {
-                File f = new File(path);
-                if (f.exists()) {
-                    try {
-                        String inputDir = path.replace("/dev/input/", "input")
-                            .replace("event", "input");
-                        File nf = new File("/sys/class/input/" + inputDir + "/name");
-                        if (nf.exists()) {
-                            BufferedReader r = new BufferedReader(new FileReader(nf));
-                            String name = r.readLine();
-                            r.close();
-                            if (INPUT_NAME.equals(name)) return path;
-                        }
-                    } catch (Exception ignored) {}
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Error finding input device: " + e.getMessage());
+    /**
+     * 初始化 SensorManager（需传入 Context）
+     */
+    public void init(Context context) {
+        sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
+        if (sensorManager == null) {
+            Log.e(TAG, "SensorManager not available");
+            return;
         }
+        accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
 
-        return "/dev/input/event2";
+        if (accelerometer == null) {
+            Log.w(TAG, "No accelerometer sensor");
+        }
+        if (gyroscope == null) {
+            Log.w(TAG, "No gyroscope sensor");
+        }
+    }
+
+    /**
+     * 开启传感器
+     */
+    public boolean enableDevice() {
+        // Sensor API 不需要硬件开关，由系统管理
+        Log.d(TAG, "IMU device enabled (Sensor API)");
+        return true;
+    }
+
+    /**
+     * 关闭传感器
+     */
+    public boolean disableDevice() {
+        Log.d(TAG, "IMU device disabled (Sensor API)");
+        return true;
     }
 
     public boolean setAccelFS(int g) {
-        Log.d(TAG, "Accel FS: " + g + "g");
+        // Sensor API 自动处理量程
+        Log.d(TAG, "Accel FS: " + g + "g (ignored, auto)");
         return true;
     }
 
     public boolean setAccelHz(int hz) {
-        this.accelHz = hz;
-        Log.d(TAG, "Accel Hz: " + hz + "Hz");
+        Log.d(TAG, "Accel Hz: " + hz + "Hz (ignored, auto)");
         return true;
     }
 
     public boolean setGyroFS(int dps) {
-        Log.d(TAG, "Gyro FS: " + dps + "dps");
+        Log.d(TAG, "Gyro FS: " + dps + "dps (ignored, auto)");
         return true;
     }
 
     public boolean setGyroHz(int hz) {
-        this.gyroHz = hz;
-        Log.d(TAG, "Gyro Hz: " + hz + "Hz");
+        Log.d(TAG, "Gyro Hz: " + hz + "Hz (ignored, auto)");
         return true;
     }
 
     /**
-     * 开启 IMU 设备（电源控制）
+     * 开始读取传感器数据
      */
-    public boolean enableDevice() {
-        try {
-            File devNode = new File("/dev/icm42688p_misc");
-            if (devNode.exists()) {
-                FileWriter fw = new FileWriter(devNode);
-                fw.write("1");
-                fw.close();
-                Log.d(TAG, "IMU device enabled");
-                return true;
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "enableDevice failed (non-fatal): " + e.getMessage());
-        }
-        return false;
-    }
-
-    /**
-     * 关闭 IMU 设备（电源控制）
-     */
-    public boolean disableDevice() {
-        try {
-            File devNode = new File("/dev/icm42688p_misc");
-            if (devNode.exists()) {
-                FileWriter fw = new FileWriter(devNode);
-                fw.write("0");
-                fw.close();
-                Log.d(TAG, "IMU device disabled");
-                return true;
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "disableDevice failed (non-fatal): " + e.getMessage());
-        }
-        return false;
-    }
-
-    /**
-     * 尝试通过 su 修复设备节点权限
-     */
-    private boolean fixDevicePermissions() {
-        try {
-            Process su = Runtime.getRuntime().exec("su");
-            DataOutputStream os = new DataOutputStream(su.getOutputStream());
-            os.writeBytes("chmod 666 " + inputDevicePath + "\n");
-            os.writeBytes("chmod 666 /dev/icm42688p_misc\n");
-            os.writeBytes("exit\n");
-            os.flush();
-            int ret = su.waitFor();
-            Log.d(TAG, "fixDevicePermissions via su returned " + ret);
-            return ret == 0;
-        } catch (Exception e) {
-            Log.w(TAG, "su not available: " + e.getMessage());
-            return false;
-        }
-    }
-
     public void startReading() {
         if (isRunning) return;
-        if (inputDevicePath == null) {
-            inputDevicePath = findInputDevice();
+        if (sensorManager == null) {
+            if (listener != null) {
+                listener.onError("SensorManager 未初始化");
+            }
+            return;
+        }
+        if (accelerometer == null && gyroscope == null) {
+            if (listener != null) {
+                listener.onError("无可用 IMU 传感器");
+            }
+            return;
         }
 
+        baseRealtimeMs = System.currentTimeMillis();
+        baseElapsedNs = System.nanoTime();
+        hasAccel = false;
+        hasGyro = false;
+        notifyCounter = 0;
         isRunning = true;
 
-        readThread = new Thread(() -> {
-            // 尝试权限修复
-            fixDevicePermissions();
+        // 注册监听器（SENSOR_DELAY_FASTEST ≈ 200Hz）
+        if (accelerometer != null) {
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_FASTEST);
+        }
+        if (gyroscope != null) {
+            sensorManager.registerListener(this, gyroscope, SensorManager.SENSOR_DELAY_FASTEST);
+        }
 
-            FileInputStream fis = null;
-            try {
-                File deviceFile = new File(inputDevicePath);
-                fis = new FileInputStream(deviceFile);
-
-                byte[] buffer = new byte[24];
-                int offset = 0;
-
-                while (isRunning) {
-                    int bytesRead = fis.read(buffer, offset, 24 - offset);
-                    if (bytesRead < 0) break;
-
-                    offset += bytesRead;
-                    if (offset == 24) {
-                        parseInputEvent(buffer);
-                        offset = 0;
-                    }
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Read error: " + e.getMessage());
-                if (listener != null) {
-                    listener.onError("读取失败: " + e.getMessage());
-                }
-            } finally {
-                if (fis != null) {
-                    try { fis.close(); } catch (IOException ignored) {}
-                }
-            }
-        });
-        readThread.setPriority(Thread.MAX_PRIORITY);
-        readThread.start();
+        Log.d(TAG, "Sensor reading started");
     }
 
+    /**
+     * 停止读取传感器数据
+     */
     public void stopReading() {
         isRunning = false;
-        if (readThread != null) {
-            readThread.interrupt();
-            readThread = null;
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(this);
         }
+        Log.d(TAG, "Sensor reading stopped");
     }
 
-    // 内部计数器
-    private int notifyCounter = 0;
+    // =====================
+    // SensorEventListener
+    // =====================
 
-    private void parseInputEvent(byte[] data) {
-        // struct input_event (64-bit):
-        //   time: tv_sec (8) + tv_usec (8) = 16
-        //   type: __u16 (2)
-        //   code: __u16 (2)
-        //   value: __s32 (4)
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (!isRunning) return;
 
-        // 小端序时间戳
-        long sec = (data[0] & 0xFFL) | ((data[1] & 0xFFL) << 8) |
-                   ((data[2] & 0xFFL) << 16) | ((data[3] & 0xFFL) << 24) |
-                   ((data[4] & 0xFFL) << 32) | ((data[5] & 0xFFL) << 40) |
-                   ((data[6] & 0xFFL) << 48) | ((data[7] & 0xFFL) << 56);
+        // 计算同步的时间戳（秒/微秒格式，与之前兼容）
+        long elapsedNs = System.nanoTime() - baseElapsedNs;
+        long realtimeMs = baseRealtimeMs + elapsedNs / 1_000_000L;
+        latestTimestampSec = realtimeMs / 1000L;
+        latestTimestampUsec = (realtimeMs % 1000L) * 1000L;
 
-        long usec = (data[8] & 0xFFL) | ((data[9] & 0xFFL) << 8) |
-                    ((data[10] & 0xFFL) << 16) | ((data[11] & 0xFFL) << 24) |
-                    ((data[12] & 0xFFL) << 32) | ((data[13] & 0xFFL) << 40) |
-                    ((data[14] & 0xFFL) << 48) | ((data[15] & 0xFFL) << 56);
+        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+            latestAx = event.values[0];
+            latestAy = event.values[1];
+            latestAz = event.values[2];
+            hasAccel = true;
+        } else if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
+            latestGx = event.values[0];
+            latestGy = event.values[1];
+            latestGz = event.values[2];
+            hasGyro = true;
+        }
 
-        int type = (data[16] & 0xFF) | ((data[17] & 0xFF) << 8);
-        int code = (data[18] & 0xFF) | ((data[19] & 0xFF) << 8);
-        int value = (data[20] & 0xFF) | ((data[21] & 0xFF) << 8) |
-                    ((data[22] & 0xFF) << 16) | ((data[23] & 0xFF) << 24);
-
-        if (type == 0x03) { // EV_ABS
-            switch (code) {
-                case 0x00: rawAccX = value; accXUpdated = true; break;
-                case 0x01: rawAccY = value; accYUpdated = true; break;
-                case 0x02: rawAccZ = value; accZUpdated = true; break;
-                case 0x03: rawGyroX = value; gyroXUpdated = true; break;
-                case 0x04: rawGyroY = value; gyroYUpdated = true; break;
-                case 0x05: rawGyroZ = value; gyroZUpdated = true; break;
-            }
-
-            // 在 accZ(0x02) 或 gyroZ(0x05) 更新后检查完整性
-            if (code == 0x02 || code == 0x05) {
-                if (accXUpdated && accYUpdated && accZUpdated &&
-                    gyroXUpdated && gyroYUpdated && gyroZUpdated) {
-
-                    lastTimestampSec = sec;
-                    lastTimestampUsec = usec;
-
-                    // 物理值转换
-                    // acc: raw/8192 * 9.80665 (m/s²)  @ ±4g
-                    // gyro: raw/16.4 * π/180 (rad/s) @ ±2000dps
-                    float accX = (rawAccX / 8192.0f) * 9.80665f;
-                    float accY = (rawAccY / 8192.0f) * 9.80665f;
-                    float accZ = (rawAccZ / 8192.0f) * 9.80665f;
-
-                    float gyroX = (rawGyroX / 16.4f) * 0.0174533f;
-                    float gyroY = (rawGyroY / 16.4f) * 0.0174533f;
-                    float gyroZ = (rawGyroZ / 16.4f) * 0.0174533f;
-
-                    notifyCounter++;
-                    if (notifyCounter >= notifyInterval) {
-                        notifyCounter = 0;
-                        if (listener != null) {
-                            listener.onDataReceived(lastTimestampSec, lastTimestampUsec,
-                                accX, accY, accZ, gyroX, gyroY, gyroZ);
-                        }
-                    }
-
-                    accXUpdated = accYUpdated = accZUpdated = false;
-                    gyroXUpdated = gyroYUpdated = gyroZUpdated = false;
+        // 两组数据都到齐了才通知
+        if (hasAccel && hasGyro) {
+            notifyCounter++;
+            if (notifyCounter >= notifyInterval) {
+                notifyCounter = 0;
+                hasAccel = false;
+                hasGyro = false;
+                if (listener != null) {
+                    listener.onDataReceived(
+                        latestTimestampSec, latestTimestampUsec,
+                        latestAx, latestAy, latestAz,
+                        latestGx, latestGy, latestGz);
                 }
             }
         }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        // 不需要处理
     }
 
     public boolean isRunning() {
