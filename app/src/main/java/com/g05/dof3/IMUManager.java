@@ -205,8 +205,9 @@ public class IMUManager implements SensorEventListener {
             float rawZ = event.values[2];
             if (swapGyro) {
                 // X→Y→Z→X 循环：sensor X(→code Pitch), sensor Y(→code Yaw), sensor Z(→code Roll)
+                // pitch 取反：低头为正 gyroX → 负 pitch → 画面下移（正确）
                 latestGx = rawZ;  // sensor Z → code X (Roll)
-                latestGy = rawX;  // sensor X → code Y (Pitch)
+                latestGy = -rawX; // sensor X → code Y (Pitch) 取反
                 latestGz = rawY;  // sensor Y → code Z (Yaw)
             } else {
                 latestGx = rawX;

@@ -244,7 +244,7 @@ public class PoseCanvasView extends View {
         arrowPaint.setFakeBoldText(false);
 
         // 上箭头 (↑)
-        arrowPaint.setColor(relPitch < -3 ? 0xFFFF4444 : 0xAAFFFFFF);
+        arrowPaint.setColor(relPitch < -15 ? 0xFFFF4444 : 0xAAFFFFFF);
         canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx, cy - arrowMargin, arrowPaint);
         canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx - 15, cy - arrowMargin - arrowLen + 20, arrowPaint);
         canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx + 15, cy - arrowMargin - arrowLen + 20, arrowPaint);
@@ -253,14 +253,14 @@ public class PoseCanvasView extends View {
         canvas.drawText(String.format("P:%.1f", relPitch), cx - tw / 2, cy - arrowMargin - 15, arrowPaint);
 
         // 下箭头 (↓)
-        arrowPaint.setColor(relPitch > 3 ? 0xFFFF4444 : 0xAAFFFFFF);
+        arrowPaint.setColor(relPitch > 15 ? 0xFFFF4444 : 0xAAFFFFFF);
         canvas.drawLine(cx, cy + arrowMargin, cx, cy + arrowMargin + arrowLen, arrowPaint);
         canvas.drawLine(cx, cy + arrowMargin + arrowLen, cx - 15, cy + arrowMargin + arrowLen - 20, arrowPaint);
         canvas.drawLine(cx, cy + arrowMargin + arrowLen, cx + 15, cy + arrowMargin + arrowLen - 20, arrowPaint);
         canvas.drawText("下 (低头)", cx - tw / 2, cy + arrowMargin + arrowLen + 20, arrowPaint);
 
         // 左箭头 (←)
-        arrowPaint.setColor(relYaw < -3 ? 0xFFFF4444 : 0xAAFFFFFF);
+        arrowPaint.setColor(relYaw < -15 ? 0xFFFF4444 : 0xAAFFFFFF);
         canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin, cy, arrowPaint);
         canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin - arrowLen + 20, cy - 15, arrowPaint);
         canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin - arrowLen + 20, cy + 15, arrowPaint);
@@ -269,7 +269,7 @@ public class PoseCanvasView extends View {
         canvas.drawText(String.format("Y:%.1f", relYaw), cx - arrowMargin - 80, cy + 20, arrowPaint);
 
         // 右箭头 (→)
-        arrowPaint.setColor(relYaw > 3 ? 0xFFFF4444 : 0xAAFFFFFF);
+        arrowPaint.setColor(relYaw > 15 ? 0xFFFF4444 : 0xAAFFFFFF);
         canvas.drawLine(cx + arrowMargin, cy, cx + arrowMargin + arrowLen, cy, arrowPaint);
         canvas.drawLine(cx + arrowMargin + arrowLen, cy, cx + arrowMargin + arrowLen - 20, cy - 15, arrowPaint);
         canvas.drawLine(cx + arrowMargin + arrowLen, cy, cx + arrowMargin + arrowLen - 20, cy + 15, arrowPaint);

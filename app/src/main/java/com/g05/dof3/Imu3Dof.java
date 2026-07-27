@@ -27,16 +27,9 @@ public class Imu3Dof {
     private FifoFilter gyroFilter;       // 陀螺仪（用于偏置计算）
     private static final int FIFO_SIZE = 1000;
 
-    // ── 重力修正 ──
-    private static final long DUR_300MS_NS = 300_000_000L;
-    private static final long DUR_20MS_NS = 20_000_000L;
-
-    private long levelTimestampNs = 0;    // 最近一次"稳定"的时刻
-    private float errorAngle = 0;          // 待修正的角度量
-    private float errorAxisX, errorAxisY, errorAxisZ; // 修正轴
-    private boolean useLongDuration = true; // true=300ms, false=20ms
+    // ── 重力修正（Madgwick 风格） ──
     private boolean gravEnabled = true;
-    private int gravFlags;
+    private static final float BETA = 0.15f; // 修正增益（越大修正越快，0.1~0.3 较合适）
 
     // ── 陀螺仪偏置 ──
     private float biasX, biasY, biasZ;
@@ -119,8 +112,6 @@ public class Imu3Dof {
         qw = 1.0f; qx = 0; qy = 0; qz = 0;
         initialized = false;
         gravityAligned = false;
-        errorAngle = 0;
-        levelTimestampNs = 0;
         worldAccelFilter.clear();
         gyroFilter.clear();
         biasX = 0; biasY = 0; biasZ = 0;
@@ -156,14 +147,12 @@ public class Imu3Dof {
 
     /**
      * 手动触发陀螺仪偏置校准（取过去 300ms 平均值）
-     * 等效于 Monado 的 `gyro_bias.manually_fire`
      */
     public void calibrateGyroBias() {
-        if (gyroFilter.count() < 50) return; // 数据不够
+        if (gyroFilter.count() < 50) return;
 
         float sx = 0, sy = 0, sz = 0;
         int n = 0;
-        // 取最近 300ms 或 60 个样本
         int samples = Math.min(gyroFilter.count(), 60);
         for (int i = gyroFilter.count() - samples; i < gyroFilter.count(); i++) {
             float[] v = gyroFilter.get(i);
@@ -221,7 +210,6 @@ public class Imu3Dof {
                 biasY = calibSumY / CALIBRATION_SAMPLES;
                 biasZ = calibSumZ / CALIBRATION_SAMPLES;
             }
-            // 校准期间仍保存 last 数据，但不更新姿态
             lastAx = ax; lastAy = ay; lastAz = az;
             lastGx = gx; lastGy = gy; lastGz = gz;
             return;
@@ -241,17 +229,6 @@ public class Imu3Dof {
         gyroLength = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
         gyroBiasedLength = (float) Math.sqrt(gxB * gxB + gyB * gyB + gzB * gzB);
 
-        // ── 将加速度转到世界空间（进 FIFO） ──
-        float waX, waY, waZ;
-        float[] worldAccel = rotateVector(ax, ay, az);
-        waX = -worldAccel[0]; // 世界空间重力是 -Z（习惯约定）
-        waY = -worldAccel[1];
-        waZ = -worldAccel[2];
-        worldAccelFilter.push(waX, waY, waZ, timestampNs);
-
-        // ── 陀螺仪进 FIFO（供偏置校准） ──
-        gyroFilter.push(gx, gy, gz, timestampNs);
-
         // ── 陀螺仪积分 ──
         if (gyroBiasedLength > 0.0001f) {
             float rotAxisX = gxB / gyroBiasedLength;
@@ -259,7 +236,6 @@ public class Imu3Dof {
             float rotAxisZ = gzB / gyroBiasedLength;
             float rotAngle = gyroBiasedLength * (float)dt;
 
-            // 从 angle/axis 构造增量四元数
             float halfAngle = rotAngle * 0.5f;
             float sinHalf = (float) Math.sin(halfAngle);
             float dqw = (float) Math.cos(halfAngle);
@@ -267,7 +243,6 @@ public class Imu3Dof {
             float dqy = rotAxisY * sinHalf;
             float dqz = rotAxisZ * sinHalf;
 
-            // q = q * dq
             float newQw = qw * dqw - qx * dqx - qy * dqy - qz * dqz;
             float newQx = qw * dqx + qx * dqw + qy * dqz - qz * dqy;
             float newQy = qw * dqy - qx * dqz + qy * dqw + qz * dqx;
@@ -275,101 +250,53 @@ public class Imu3Dof {
             qw = newQw; qx = newQx; qy = newQy; qz = newQz;
         }
 
-        // ── 重力修正 ──
+        // ── 重力修正（Madgwick 风格每帧软修正） ──
         if (gravEnabled) {
-            gravityCorrection(timestampNs, gxB, gyB, gzB, dt);
+            gravityCorrection(ax, ay, az, (float)dt);
         }
 
-        // ── 四元数归一化（防浮点漂移） ──
+        // ── 四元数归一化 ──
         normalizeQuat();
     }
 
-    // ── 重力修正（Monado 风格） ──
+    // ── 重力修正（Madgwick 风格） ──
+    // 每帧根据加速计做软修正，抵消陀螺仪漂移
+    // 计算加速计指示的重力方向与当前姿态估计的重力方向的误差，用 β 修正四元数
 
-    private void gravityCorrection(long timestampNs,
-                                   float gxB, float gyB, float gzB,
-                                   double dt) {
+    private void gravityCorrection(float ax, float ay, float az, float dt) {
 
-        long durNs = useLongDuration ? DUR_300MS_NS : DUR_20MS_NS;
+        // 如果加速度偏离 1g 太多，跳过（可能在做加速运动）
+        if (Math.abs(accelLength - 9.82f) > 0.5f) return;
 
-        float gravityTolerance = 0.5f;  // 加速度偏离 1g 容忍度（放宽）
-        float gyroTolerance = 0.5f;      // 角速度静止阈值（放宽，防漂移阻塞修正）
-        float minTiltError = 0.003f;     // 最小修正角度（更敏感）
-        float maxTiltError = 0.002f;     // 低于此视为已修完
+        // 归一化加速度（设备坐标系中的重力方向）
+        float invLen = 1.0f / accelLength;
+        float aNx = ax * invLen;
+        float aNy = ay * invLen;
+        float aNz = az * invLen;
 
-        // ── 检测是否稳定 ──
-        boolean isAccel = Math.abs(accelLength - 9.82f) >= gravityTolerance;
-        boolean isRotating = gyroBiasedLength >= gyroTolerance;
+        // 从四元数推算预期的重力方向（世界 Y 轴在设备坐标系中的方向）
+        // v = q^-1 * (0, 1, 0) * q
+        // = [2*(qx*qy+qw*qz), 1-2*(qx²+qz²), 2*(qy*qz-qw*qx)]
+        float vx = 2.0f * (qx * qy + qw * qz);
+        float vy = 1.0f - 2.0f * (qx * qx + qz * qz);
+        float vz = 2.0f * (qy * qz - qw * qx);
 
-        if (isAccel || isRotating) {
-            levelTimestampNs = timestampNs; // 不稳定→重置计时器
-        }
+        // 误差 = 测量值 × 估计值（叉积）
+        float ex = aNy * vz - aNz * vy;
+        float ey = aNz * vx - aNx * vz;
+        float ez = aNx * vy - aNy * vx;
 
-        // ── 稳定持续足够久 → 计算修正量 ──
-        long levelNs = levelTimestampNs + durNs;
-        if (levelNs < timestampNs) {
-            levelTimestampNs = timestampNs; // 重置
+        // 应用修正到四元数：q += 0.5 * β * dt * q * (0, ex, ey, ez)
+        float scale = BETA * dt * 0.5f;
+        float dqw = (-qx * ex - qy * ey - qz * ez) * scale;
+        float dqx = ( qw * ex + qy * ez - qz * ey) * scale;
+        float dqy = ( qw * ey - qx * ez + qz * ex) * scale;
+        float dqz = ( qw * ez + qx * ey - qy * ex) * scale;
 
-            // 取稳定期内的加速度均值
-            long startTime = timestampNs - durNs;
-            float[] mean = worldAccelFilter.mean(startTime, timestampNs);
-            if (mean == null) return;
-
-            float meanLen = (float) Math.sqrt(mean[0]*mean[0] + mean[1]*mean[1] + mean[2]*mean[2]);
-            if (Math.abs(meanLen - 9.82f) < gravityTolerance) {
-                // 重力方向应为 (0, 1, 0)（约定 Y 轴向上）
-                // 计算"当前认为的向上"与"重力指示的向上"之间的误差
-                // tilt = cross(up, accel_mean) ≈ (meanZ, 0, -meanX) 优化版本
-                float tiltX = mean[2];
-                float tiltY = 0;
-                float tiltZ = -mean[0];
-
-                float tiltLen = (float) Math.sqrt(tiltX*tiltX + tiltY*tiltY + tiltZ*tiltZ);
-                if (tiltLen > 0.0001f) {
-                    tiltX /= tiltLen;
-                    tiltY /= tiltLen;
-                    tiltZ /= tiltLen;
-                }
-
-                float[] meanNorm = normalize(mean[0], mean[1], mean[2]);
-                float tiltAngle = angleBetween(0, 1, 0, meanNorm[0], meanNorm[1], meanNorm[2]);
-
-                if (tiltAngle > maxTiltError) {
-                    errorAngle = tiltAngle;
-                    errorAxisX = tiltX;
-                    errorAxisY = tiltY;
-                    errorAxisZ = tiltZ;
-                }
-            }
-        }
-
-        // ── 执行修正 ──
-        if (errorAngle > minTiltError) {
-            float maxRadians = (float)(Math.PI * dt / 2.0);   // 180° 每 2s（运动时，更快）
-            float minRadians = (float)(Math.PI * dt / 20.0);  // 180° 每 20s（静止时，更快）
-
-            // 0.5 * gyro_length 作为单位比例因子
-            float correction = 0.5f * gyroBiasedLength * maxRadians;
-            correction = Math.max(minRadians, Math.min(maxRadians, correction));
-            correction = -Math.min(correction, errorAngle);
-
-            errorAngle += correction;
-
-            // 应用修正
-            float halfCorr = correction * 0.5f;
-            float sinHalf = (float) Math.sin(halfCorr);
-            float cqw = (float) Math.cos(halfCorr);
-            float cqx = errorAxisX * sinHalf;
-            float cqy = errorAxisY * sinHalf;
-            float cqz = errorAxisZ * sinHalf;
-
-            // q_corr * q
-            float nqw = cqw * qw - cqx * qx - cqy * qy - cqz * qz;
-            float nqx = cqw * qx + cqx * qw + cqy * qz - cqz * qy;
-            float nqy = cqw * qy - cqx * qz + cqy * qw + cqz * qx;
-            float nqz = cqw * qz + cqx * qy - cqy * qx + cqz * qw;
-            qw = nqw; qx = nqx; qy = nqy; qz = nqz;
-        }
+        qw += dqw;
+        qx += dqx;
+        qy += dqy;
+        qz += dqz;
     }
 
     // ── 工具方法 ──
@@ -378,12 +305,10 @@ public class Imu3Dof {
      * 用当前四元数旋转向量（从机身坐标系转世界坐标系）：v' = q * v * q^-1
      */
     private float[] rotateVector(float vx, float vy, float vz) {
-        // q * v (其中 v 是纯四元数)
         float vqw = -qx * vx - qy * vy - qz * vz;
         float vqx =  qw * vx + qy * vz - qz * vy;
         float vqy =  qw * vy - qx * vz + qz * vx;
         float vqz =  qw * vz + qx * vy - qy * vx;
-        // (q * v) * q^-1 (其中 q^-1 = (qw, -qx, -qy, -qz))
         float resultX = vqw * -qx + vqx * qw + vqy * -qz - vqz * -qy;
         float resultY = vqw * -qy - vqx * -qz + vqy * qw + vqz * -qx;
         float resultZ = vqw * -qz + vqx * -qy - vqy * -qx + vqz * qw;
@@ -397,19 +322,6 @@ public class Imu3Dof {
         }
     }
 
-    private float[] normalize(float x, float y, float z) {
-        float len = (float) Math.sqrt(x*x + y*y + z*z);
-        if (len > 0.0001f) return new float[]{x/len, y/len, z/len};
-        return new float[]{0, 0, 0};
-    }
-
-    private float angleBetween(float x1, float y1, float z1,
-                                float x2, float y2, float z2) {
-        float dot = x1*x2 + y1*y2 + z1*z2;
-        dot = Math.max(-1, Math.min(1, dot));
-        return (float) Math.acos(dot);
-    }
-
     // ── 获取姿态 ──
 
     public float[] getQuaternion() {
@@ -421,7 +333,7 @@ public class Imu3Dof {
             2.0f * (qw * qx + qy * qz),
             1.0f - 2.0f * (qx * qx + qy * qy));
         float pitch = (float) Math.asin(
-            2.0f * (qw * qy - qz * qx));
+            Math.max(-1.0f, Math.min(1.0f, 2.0f * (qw * qy - qz * qx))));
         float yaw   = (float) Math.atan2(
             2.0f * (qw * qz + qx * qy),
             1.0f - 2.0f * (qy * qy + qz * qz));
@@ -445,9 +357,6 @@ public class Imu3Dof {
 
     // ── FIFO 滤波器（内部类） ──
 
-    /**
-     * 简化版 FIFO 滤波器，存储 float[3] + 时间戳
-     */
     static class FifoFilter {
         private float[][] values;
         private long[] timestamps;
@@ -468,7 +377,6 @@ public class Imu3Dof {
 
         void push(float x, float y, float z, long timestampNs) {
             if (count == capacity) {
-                // 覆盖最旧
                 head = (head + 1) % capacity;
             } else {
                 count++;
@@ -488,9 +396,6 @@ public class Imu3Dof {
             return values[idx];
         }
 
-        /**
-         * 取 [startTimeNs, endTimeNs] 时间范围内的平均值
-         */
         float[] mean(long startTimeNs, long endTimeNs) {
             float sx = 0, sy = 0, sz = 0;
             int n = 0;
