@@ -259,6 +259,11 @@ public class MainActivity extends AppCompatActivity
                                float accX, float accY, float accZ,
                                float gyroX, float gyroY, float gyroZ) {
 
+        // 始终保存原始陀螺仪（UI 方向检测显示用）
+        rawGx = gyroX;
+        rawGy = gyroY;
+        rawGz = gyroZ;
+
         // ── 重力对齐阶段：采集前 N 帧加速度均值 ──
         if (!gravityAligned) {
             gravSumAx += accX;
@@ -306,11 +311,6 @@ public class MainActivity extends AppCompatActivity
 
         // 转换为纳秒时间戳
         long timestampNs = sec * 1_000_000_000L + usec * 1000L;
-
-        // 保存原始陀螺仪（方向检测用）
-        rawGx = gyroX;
-        rawGy = gyroY;
-        rawGz = gyroZ;
 
         // 送入 Monado 风格 3DOF 融合器
         imu3dof.update(timestampNs, accX, accY, accZ, gyroX, gyroY, gyroZ);
