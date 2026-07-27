@@ -29,7 +29,7 @@ public class Imu3Dof {
 
     // ── 重力修正（Madgwick 风格） ──
     private boolean gravEnabled = true;
-    private static final float BETA = 0.5f; // 修正增益（增大以更快消除漂移）
+    private static final float BETA = 0.8f; // 修正增益（增大，依赖 Madgwick 处理偏置）
 
     // ── 陀螺仪偏置 ──
     private float biasX, biasY, biasZ;
@@ -38,7 +38,7 @@ public class Imu3Dof {
     private boolean autoCalibrate = true;
     private int calibrationCount = 0;
     private float calibSumX, calibSumY, calibSumZ;
-    private static final int CALIBRATION_SAMPLES = 500; // 约 2.5s @ 200Hz，更稳定
+    private static final int CALIBRATION_SAMPLES = 50; // 约 0.25s @ 200Hz，快速完成
 
     // ── 运行状态 ──
     private boolean initialized = false;  // 是否收到过第一帧
