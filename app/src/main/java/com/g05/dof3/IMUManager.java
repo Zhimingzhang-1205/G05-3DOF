@@ -34,7 +34,7 @@ public class IMUManager implements SensorEventListener {
 
     // 传感器轴映射（眼镜传感器安装方向通常与手机不同）
     // true = 交换 Y/Z 轴（适用于眼镜横向安装的传感器）
-    private boolean swapYZ = true;
+    private boolean swapYZ = false; // 先关掉轴交换，用重力对齐修正
 
     // 时间戳（纳秒，使用 System.nanoTime 对齐）
     private long baseRealtimeMs;

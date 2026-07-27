@@ -57,6 +57,12 @@ public class MainActivity extends AppCompatActivity
     private int dataCounter = 0;
     private static final int DATA_UPDATE_INTERVAL = 3; // 每3帧更新文字
 
+    // 重力对齐状态
+    private boolean gravityAligned = false;
+    private int gravityAlignCount = 0;
+    private static final int GRAVITY_ALIGN_SAMPLES = 10;
+    private float gravSumAx, gravSumAy, gravSumAz;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -144,6 +150,9 @@ public class MainActivity extends AppCompatActivity
         imuManager.stopReading();
         imuManager.disableDevice();
         isRunning = false;
+        gravityAligned = false;
+        gravityAlignCount = 0;
+        gravSumAx = gravSumAy = gravSumAz = 0;
 
         btnToggle.setText("启动");
         btnToggle.setBackgroundTintList(
@@ -235,6 +244,27 @@ public class MainActivity extends AppCompatActivity
     public void onDataReceived(long sec, long usec,
                                float accX, float accY, float accZ,
                                float gyroX, float gyroY, float gyroZ) {
+
+        // ── 重力对齐阶段：采集前 N 帧加速度均值 ──
+        if (!gravityAligned) {
+            gravSumAx += accX;
+            gravSumAy += accY;
+            gravSumAz += accZ;
+            gravityAlignCount++;
+
+            if (gravityAlignCount >= GRAVITY_ALIGN_SAMPLES) {
+                float avgAx = gravSumAx / GRAVITY_ALIGN_SAMPLES;
+                float avgAy = gravSumAy / GRAVITY_ALIGN_SAMPLES;
+                float avgAz = gravSumAz / GRAVITY_ALIGN_SAMPLES;
+
+                imu3dof.initFromGravity(avgAx, avgAy, avgAz);
+                gravityAligned = true;
+
+                Log.d(TAG, String.format("Gravity aligned: g=(%.2f, %.2f, %.2f)",
+                    avgAx, avgAy, avgAz));
+            }
+            return; // 对齐中不更新姿态
+        }
 
         // 转换为纳秒时间戳
         long timestampNs = sec * 1_000_000_000L + usec * 1000L;

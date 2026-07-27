@@ -49,6 +49,7 @@ public class Imu3Dof {
 
     // ── 运行状态 ──
     private boolean initialized = false;  // 是否收到过第一帧
+    private boolean gravityAligned = false; // 是否已完成重力对齐
 
     // ── 调试统计 ──
     private float accelLength;
@@ -62,11 +63,62 @@ public class Imu3Dof {
     }
 
     /**
+     * 从重力矢量初始化姿态（眼镜坐标系与手机不同，必须做重力对齐）
+     *
+     * @param ax 加速度 X (m/s²) — 取 5~10 帧平均值
+     * @param ay 加速度 Y
+     * @param az 加速度 Z
+     */
+    public void initFromGravity(float ax, float ay, float az) {
+        float len = (float) Math.sqrt(ax*ax + ay*ay + az*az);
+        if (len < 0.001f) return;
+
+        // 归一化重力方向（设备坐标系）
+        float gx = ax / len;
+        float gy = ay / len;
+        float gz = az / len;
+
+        // 目标：设备坐标系的重力方向 → 世界坐标系 (0, -1, 0)（向下）
+        // rotateVector(gx, gy, gz) 应等于 (0, -1, 0)
+        // 计算从 (gx,gy,gz) 到 (0,-1,0) 的旋转四元数
+
+        float[] from = {gx, gy, gz};
+        float[] to = {0, -1, 0};
+
+        float cx = from[1]*to[2] - from[2]*to[1];
+        float cy = from[2]*to[0] - from[0]*to[2];
+        float cz = from[0]*to[1] - from[1]*to[0];
+        float crossLen = (float) Math.sqrt(cx*cx + cy*cy + cz*cz);
+        float dot = from[0]*to[0] + from[1]*to[1] + from[2]*to[2];
+
+        if (crossLen > 0.001f) {
+            float angle = (float) Math.acos(Math.max(-1.0f, Math.min(1.0f, dot)));
+            float halfAngle = angle * 0.5f;
+            float sinHalf = (float) Math.sin(halfAngle);
+            cx /= crossLen;
+            cy /= crossLen;
+            cz /= crossLen;
+            qw = (float) Math.cos(halfAngle);
+            qx = cx * sinHalf;
+            qy = cy * sinHalf;
+            qz = cz * sinHalf;
+        } else if (dot < 0) {
+            // 180° 相反方向
+            qw = 0; qx = 1; qy = 0; qz = 0;
+        }
+        // 已对齐 → 保持 identity
+
+        gravityAligned = true;
+        initialized = false; // 让下一帧更新走首帧设置，初始化时间戳
+    }
+
+    /**
      * 重置所有状态（包括校准）
      */
     public void reset() {
         qw = 1.0f; qx = 0; qy = 0; qz = 0;
         initialized = false;
+        gravityAligned = false;
         errorAngle = 0;
         levelTimestampNs = 0;
         worldAccelFilter.clear();
