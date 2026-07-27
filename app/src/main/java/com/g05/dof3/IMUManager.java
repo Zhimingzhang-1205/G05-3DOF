@@ -32,9 +32,13 @@ public class IMUManager implements SensorEventListener {
     private boolean hasAccel = false;
     private boolean hasGyro = false;
 
-    // 传感器轴映射（眼镜传感器安装方向通常与手机不同）
-    // true = 交换 Y/Z 轴（适用于眼镜横向安装的传感器）
-    private boolean swapYZ = false; // 先关掉轴交换，用重力对齐修正
+    // 传感器轴映射（IMU BMI270 安装：Y向上，Z向前，X左右）
+    // 旋转映射: sensor X(Pitch)→code gyroY, sensor Y(Yaw)→code gyroZ, sensor Z(Roll)→code gyroX
+    private static final int AXIS_X = 0, AXIS_Y = 1, AXIS_Z = 2;
+    // 加速度计 Y 已经朝上，不需要交换
+    private boolean swapAccel = false;
+    // 陀螺仪需要循环旋转 X→Y→Z→X
+    private boolean swapGyro = true;
 
     // 时间戳（纳秒，使用 System.nanoTime 对齐）
     private long baseRealtimeMs;
@@ -184,9 +188,10 @@ public class IMUManager implements SensorEventListener {
             float rawX = event.values[0];
             float rawY = event.values[1];
             float rawZ = event.values[2];
-            if (swapYZ) {
-                latestAx = rawX;
-                latestAy = rawZ;
+            if (swapAccel) {
+                // X→Y→Z→X 循环
+                latestAx = rawZ;
+                latestAy = rawX;
                 latestAz = rawY;
             } else {
                 latestAx = rawX;
@@ -198,10 +203,11 @@ public class IMUManager implements SensorEventListener {
             float rawX = event.values[0];
             float rawY = event.values[1];
             float rawZ = event.values[2];
-            if (swapYZ) {
-                latestGx = rawX;
-                latestGy = rawZ;
-                latestGz = rawY;
+            if (swapGyro) {
+                // X→Y→Z→X 循环：sensor X(→code Pitch), sensor Y(→code Yaw), sensor Z(→code Roll)
+                latestGx = rawZ;  // sensor Z → code X (Roll)
+                latestGy = rawX;  // sensor X → code Y (Pitch)
+                latestGz = rawY;  // sensor Y → code Z (Yaw)
             } else {
                 latestGx = rawX;
                 latestGy = rawY;
