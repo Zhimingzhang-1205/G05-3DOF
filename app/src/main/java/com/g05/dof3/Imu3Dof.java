@@ -274,12 +274,12 @@ public class Imu3Dof {
         float aNy = ay * invLen;
         float aNz = az * invLen;
 
-        // 从四元数推算预期的重力方向（世界 Y 轴在设备坐标系中的方向）
-        // v = q^-1 * (0, 1, 0) * q
-        // = [2*(qx*qy+qw*qz), 1-2*(qx²+qz²), 2*(qy*qz-qw*qx)]
-        float vx = 2.0f * (qx * qy + qw * qz);
-        float vy = 1.0f - 2.0f * (qx * qx + qz * qz);
-        float vz = 2.0f * (qy * qz - qw * qx);
+        // 轴交换后，重力在代码坐标系中沿 +Z（传感器 Y 映射到 code Z）
+        // 推算世界 Z 轴在设备坐标系中的方向：v = q^-1 * (0, 0, 1) * q
+        // = 旋转矩阵第三行 = [2*(qx*qz-qw*qy), 2*(qy*qz+qw*qx), 1-2*(qx²+qy²)]
+        float vx = 2.0f * (qx * qz - qw * qy);
+        float vy = 2.0f * (qy * qz + qw * qx);
+        float vz = 1.0f - 2.0f * (qx * qx + qy * qy);
 
         // 误差 = 测量值 × 估计值（叉积）
         float ex = aNy * vz - aNz * vy;
