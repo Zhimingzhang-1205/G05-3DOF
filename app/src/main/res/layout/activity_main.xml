@@ -10,79 +10,96 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- 底部控制栏 -->
+    <!-- 底部控制栏：两行，适应小屏 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:background="#CC333333"
-        android:padding="8dp">
+        android:orientation="vertical"
+        android:background="#BB222222">
 
-        <!-- 校准按钮 -->
-        <Button
-            android:id="@+id/btn_calibrate"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:text="校准正前方"
-            android:textSize="14sp"
-            android:backgroundTint="#FF2196F3"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp" />
-
-        <!-- 重置按钮 -->
-        <Button
-            android:id="@+id/btn_reset"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:text="重置姿态"
-            android:textSize="14sp"
-            android:backgroundTint="#FFFF9800"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:layout_marginStart="8dp" />
-
-        <Space
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <!-- 姿态数据显示 -->
-        <TextView
-            android:id="@+id/tv_attitude"
-            android:layout_width="wrap_content"
+        <!-- 第一行：按钮 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Roll: 0.0°  Pitch: 0.0°  Yaw: 0.0°"
-            android:textColor="#FF4CAF50"
-            android:textSize="12sp"
-            android:fontFamily="monospace"
-            android:layout_marginEnd="8dp" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:paddingTop="4dp">
 
-        <!-- 状态指示灯 -->
-        <TextView
-            android:id="@+id/tv_status"
-            android:layout_width="wrap_content"
+            <Button
+                android:id="@+id/btn_calibrate"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:text="校准"
+                android:textSize="12sp"
+                android:backgroundTint="#FF2196F3"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:layout_marginEnd="2dp" />
+
+            <Button
+                android:id="@+id/btn_reset"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:text="重置"
+                android:textSize="12sp"
+                android:backgroundTint="#FFFF9800"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:layout_marginEnd="2dp" />
+
+            <TextView
+                android:id="@+id/tv_status"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="未启动"
+                android:textColor="#FF888888"
+                android:textSize="12sp"
+                android:gravity="center"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:background="#44888888"
+                android:layout_marginEnd="2dp" />
+
+            <Button
+                android:id="@+id/btn_toggle"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:text="启动"
+                android:textSize="12sp"
+                android:backgroundTint="#FF4CAF50"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp" />
+
+        </LinearLayout>
+
+        <!-- 第二行：姿态数据 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="未启动"
-            android:textColor="#FF888888"
-            android:textSize="12sp"
-            android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:background="#44888888"
-            android:layout_marginEnd="8dp" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="4dp">
 
-        <!-- 启动/停止 -->
-        <Button
-            android:id="@+id/btn_toggle"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:text="启动"
-            android:textSize="14sp"
-            android:backgroundTint="#FF4CAF50"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp" />
+            <TextView
+                android:id="@+id/tv_attitude"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="R:0.0 P:0.0 Y:0.0"
+                android:textColor="#FF4CAF50"
+                android:textSize="11sp"
+                android:fontFamily="monospace"
+                android:gravity="center" />
+
+        </LinearLayout>
 
     </LinearLayout>
 

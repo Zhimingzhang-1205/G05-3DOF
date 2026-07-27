@@ -69,7 +69,7 @@ public class PoseCanvasView extends View {
 
         infoPaint = new Paint();
         infoPaint.setColor(0xFFFFFFFF);
-        infoPaint.setTextSize(36);
+        infoPaint.setTextSize(18);
         infoPaint.setAntiAlias(true);
         infoPaint.setFakeBoldText(true);
 
@@ -224,7 +224,7 @@ public class PoseCanvasView extends View {
     private void drawTarget(Canvas canvas) {
         if (!calibrated) {
             // 未校准：显示提示
-            infoPaint.setTextSize(28);
+            infoPaint.setTextSize(16);
             infoPaint.setColor(0x88FFFFFF);
             String msg = "\u70B9\u51FB\u201C\u6821\u51C6\u6B63\u524D\u65B9\u201D\u5F00\u59CB";
             float tw = infoPaint.measureText(msg);
@@ -255,16 +255,16 @@ public class PoseCanvasView extends View {
     private void drawInfoText(Canvas canvas) {
         if (!showDebug) return;
 
-        infoPaint.setTextSize(24);
+        infoPaint.setTextSize(15);
         infoPaint.setColor(0xAAFFFFFF);
 
         String calibStatus = calibrated ? "已校准 ✓" : "未校准";
         String calibColor = calibrated ? "正前方" : "---";
 
-        canvas.drawText("Roll: "  + String.format("%+.1f°", rollDeg),  20, 40, infoPaint);
-        canvas.drawText("Pitch: " + String.format("%+.1f°", pitchDeg), 20, 70, infoPaint);
-        canvas.drawText("Yaw: "   + String.format("%+.1f°", yawDeg),   20, 100, infoPaint);
-        canvas.drawText("校准: " + calibStatus, 20, 140, infoPaint);
+        canvas.drawText("Roll: "  + String.format("%+.1f°", rollDeg),  12, 24, infoPaint);
+        canvas.drawText("Pitch: " + String.format("%+.1f°", pitchDeg), 12, 44, infoPaint);
+        canvas.drawText("Yaw: "   + String.format("%+.1f°", yawDeg),   12, 64, infoPaint);
+        canvas.drawText("校准: " + calibStatus, 12, 88, infoPaint);
     }
 
     public boolean isCalibrated() {
