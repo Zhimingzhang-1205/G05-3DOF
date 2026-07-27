@@ -11,7 +11,7 @@ import android.view.View;
  */
 public class PoseCanvasView extends View {
 
-    private Paint axisPaint, targetPaint, infoPaint, compassPaint;
+    private Paint axisPaint, targetPaint, infoPaint, compassPaint, arrowPaint;
 
     // 当前四元数
     private float qw = 1.0f, qx = 0, qy = 0, qz = 0;
@@ -24,11 +24,24 @@ public class PoseCanvasView extends View {
     private float biasX, biasY, biasZ;
     private float gyroBiasedLen;
 
+    // 原始陀螺仪数据（方向检测用）
+    private float rawGx, rawGy, rawGz;
+
     // 相对姿态（用于显示）
     private float relRoll, relPitch, relYaw;
 
     // 参考方向屏幕位置
     private float targetX, targetY;
+
+    // 校准引导模式
+    private boolean calibrationGuide = false;
+
+    // 日志上报接口
+    private DirectionLogger directionLogger;
+
+    public interface DirectionLogger {
+        void onDirectionData(float gx, float gy, float gz, float pitch, float yaw);
+    }
 
     public PoseCanvasView(Context context) {
         super(context);
@@ -68,6 +81,23 @@ public class PoseCanvasView extends View {
         compassPaint.setStrokeWidth(2);
         compassPaint.setAntiAlias(true);
         compassPaint.setTextSize(11);
+
+        arrowPaint = new Paint();
+        arrowPaint.setColor(0x44FFFFFF);
+        arrowPaint.setStyle(Paint.Style.STROKE);
+        arrowPaint.setStrokeWidth(2);
+        arrowPaint.setAntiAlias(true);
+        arrowPaint.setTextSize(20);
+        arrowPaint.setFakeBoldText(true);
+    }
+
+    public void setDirectionLogger(DirectionLogger logger) {
+        this.directionLogger = logger;
+    }
+
+    public void setCalibrationGuide(boolean enabled) {
+        this.calibrationGuide = enabled;
+        postInvalidate();
     }
 
     /**
@@ -87,12 +117,19 @@ public class PoseCanvasView extends View {
         this.gyroBiasedLen = gyroBiasedLen;
     }
 
+    public void setRawGyro(float gx, float gy, float gz) {
+        this.rawGx = gx;
+        this.rawGy = gy;
+        this.rawGz = gz;
+    }
+
     /**
      * 校准当前姿态为参考
      */
     public void calibrateForward() {
         refQw = qw; refQx = qx; refQy = qy; refQz = qz;
         calibrated = true;
+        calibrationGuide = false;
         computeRelativePose();
         calculateTargetPosition();
         postInvalidate();
@@ -108,16 +145,10 @@ public class PoseCanvasView extends View {
 
     public boolean isCalibrated() { return calibrated; }
 
-    /**
-     * 计算相对姿态：q_rel = conjugate(q_ref) * q_current
-     * 从相对四元数提取相对于参考的欧拉角
-     */
     private void computeRelativePose() {
         float rqw, rqx, rqy, rqz;
 
         if (calibrated) {
-            // conjugate(q_ref) = (refQw, -refQx, -refQy, -refQz)
-            // q_rel = conj(q_ref) * q
             rqw =  refQw * qw + refQx * qx + refQy * qy + refQz * qz;
             rqx =  refQw * qx - refQx * qw - refQy * qz + refQz * qy;
             rqy =  refQw * qy + refQx * qz - refQy * qw - refQz * qx;
@@ -126,13 +157,11 @@ public class PoseCanvasView extends View {
             rqw = qw; rqx = qx; rqy = qy; rqz = qz;
         }
 
-        // 归一化
         float norm = (float) Math.sqrt(rqw*rqw + rqx*rqx + rqy*rqy + rqz*rqz);
         if (norm > 0.0001f) {
             rqw /= norm; rqx /= norm; rqy /= norm; rqz /= norm;
         }
 
-        // 从相对四元数提取欧拉角（相对于参考的偏移）
         relRoll  = (float) Math.atan2(
             2.0f * (rqw * rqx + rqy * rqz),
             1.0f - 2.0f * (rqx * rqx + rqy * rqy));
@@ -142,30 +171,30 @@ public class PoseCanvasView extends View {
             2.0f * (rqw * rqz + rqx * rqy),
             1.0f - 2.0f * (rqy * rqy + rqz * rqz));
 
-        // 转为度数
         relRoll  *= 57.29578f;
         relPitch *= 57.29578f;
         relYaw   *= 57.29578f;
+
+        // 校准引导模式：上报方向数据
+        if (calibrationGuide && directionLogger != null) {
+            directionLogger.onDirectionData(rawGx, rawGy, rawGz, relPitch, relYaw);
+        }
     }
 
     private void calculateTargetPosition() {
         float cx = getWidth() / 2.0f;
         float cy = getHeight() / 2.0f;
 
-        if (!calibrated) {
+        if (!calibrated || calibrationGuide) {
             targetX = cx;
             targetY = cy;
             return;
         }
 
         float sensitivity = 10.0f;
-
-        // relYaw: 左右转头 → 水平偏移
-        // relPitch: 上下点头 → 垂直偏移
         targetX = cx - relYaw * sensitivity;
         targetY = cy + relPitch * sensitivity;
 
-        // 限制范围
         float maxR = Math.min(getWidth(), getHeight()) * 0.45f;
         float dx = targetX - cx;
         float dy = targetY - cy;
@@ -183,10 +212,78 @@ public class PoseCanvasView extends View {
         float cx = getWidth() / 2.0f;
         float cy = getHeight() / 2.0f;
 
-        drawCrosshair(canvas, cx, cy);
-        drawCompass(canvas, cx);
-        drawReferenceMarker(canvas, cx, cy);
+        if (calibrationGuide) {
+            drawCalibrationGuide(canvas, cx, cy);
+        } else {
+            drawCrosshair(canvas, cx, cy);
+            drawCompass(canvas, cx);
+            drawReferenceMarker(canvas, cx, cy);
+        }
         drawInfoText(canvas);
+    }
+
+    /**
+     * 校准引导界面：大号方向箭头 + 实时陀螺仪数据
+     */
+    private void drawCalibrationGuide(Canvas canvas, float cx, float cy) {
+        // 四个方向箭头
+        int arrowLen = 60;
+        int arrowMargin = 80;
+
+        arrowPaint.setColor(0x88FFFFFF);
+        arrowPaint.setStrokeWidth(3);
+        arrowPaint.setTextSize(16);
+        arrowPaint.setFakeBoldText(false);
+
+        // 上箭头 (↑)
+        arrowPaint.setColor(relPitch < -3 ? 0xFFFF4444 : 0x44FFFFFF);
+        canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx, cy - arrowMargin, arrowPaint);
+        canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx - 15, cy - arrowMargin - arrowLen + 20, arrowPaint);
+        canvas.drawLine(cx, cy - arrowMargin - arrowLen, cx + 15, cy - arrowMargin - arrowLen + 20, arrowPaint);
+        float tw = arrowPaint.measureText("上");
+        canvas.drawText("上 (点头)", cx - tw / 2, cy - arrowMargin - arrowLen - 10, arrowPaint);
+        canvas.drawText(String.format("P:%.1f", relPitch), cx - tw / 2, cy - arrowMargin - 15, arrowPaint);
+
+        // 下箭头 (↓)
+        arrowPaint.setColor(relPitch > 3 ? 0xFFFF4444 : 0x44FFFFFF);
+        canvas.drawLine(cx, cy + arrowMargin, cx, cy + arrowMargin + arrowLen, arrowPaint);
+        canvas.drawLine(cx, cy + arrowMargin + arrowLen, cx - 15, cy + arrowMargin + arrowLen - 20, arrowPaint);
+        canvas.drawLine(cx, cy + arrowMargin + arrowLen, cx + 15, cy + arrowMargin + arrowLen - 20, arrowPaint);
+        canvas.drawText("下 (低头)", cx - tw / 2, cy + arrowMargin + arrowLen + 20, arrowPaint);
+
+        // 左箭头 (←)
+        arrowPaint.setColor(relYaw < -3 ? 0xFFFF4444 : 0x44FFFFFF);
+        canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin, cy, arrowPaint);
+        canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin - arrowLen + 20, cy - 15, arrowPaint);
+        canvas.drawLine(cx - arrowMargin - arrowLen, cy, cx - arrowMargin - arrowLen + 20, cy + 15, arrowPaint);
+        float tw2 = arrowPaint.measureText("左");
+        canvas.drawText("左 (向左看)", cx - arrowMargin - arrowLen - tw2 - 10, cy + 5, arrowPaint);
+        canvas.drawText(String.format("Y:%.1f", relYaw), cx - arrowMargin - 80, cy + 20, arrowPaint);
+
+        // 右箭头 (→)
+        arrowPaint.setColor(relYaw > 3 ? 0xFFFF4444 : 0x44FFFFFF);
+        canvas.drawLine(cx + arrowMargin, cy, cx + arrowMargin + arrowLen, cy, arrowPaint);
+        canvas.drawLine(cx + arrowMargin + arrowLen, cy, cx + arrowMargin + arrowLen - 20, cy - 15, arrowPaint);
+        canvas.drawLine(cx + arrowMargin + arrowLen, cy, cx + arrowMargin + arrowLen - 20, cy + 15, arrowPaint);
+        canvas.drawText("右 (向右看)", cx + arrowMargin + arrowLen + 5, cy + 5, arrowPaint);
+
+        // 原始陀螺仪数据显示
+        arrowPaint.setColor(0x88FFFFFF);
+        arrowPaint.setTextSize(13);
+        arrowPaint.setFakeBoldText(false);
+        canvas.drawText(String.format("陀螺仪 X:%.2f Y:%.2f Z:%.2f", rawGx, rawGy, rawGz), 10, cy + 100, arrowPaint);
+
+        // 底部提示
+        arrowPaint.setColor(0xAA44FF44);
+        arrowPaint.setTextSize(18);
+        arrowPaint.setFakeBoldText(true);
+        String msg = "→ 朝上下左右转头观察方向 ←";
+        tw2 = arrowPaint.measureText(msg);
+        canvas.drawText(msg, cx - tw2 / 2, getHeight() - 40, arrowPaint);
+        arrowPaint.setTextSize(14);
+        msg = "静止后点击「校准」";
+        tw2 = arrowPaint.measureText(msg);
+        canvas.drawText(msg, cx - tw2 / 2, getHeight() - 18, arrowPaint);
     }
 
     private void drawCrosshair(Canvas canvas, float cx, float cy) {

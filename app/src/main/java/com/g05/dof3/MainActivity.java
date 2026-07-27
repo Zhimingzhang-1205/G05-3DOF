@@ -56,6 +56,9 @@ public class MainActivity extends AppCompatActivity
     // 最近一次的四元数（用于 PoseCanvasView 的参考方向计算）
     private volatile float latestQw = 1.0f, latestQx = 0, latestQy = 0, latestQz = 0;
 
+    // 原始陀螺仪数据（方向检测用）
+    private volatile float rawGx, rawGy, rawGz;
+
     // 数据显示更新间隔
     private int dataCounter = 0;
     private static final int DATA_UPDATE_INTERVAL = 3; // 每3帧更新文字
@@ -65,6 +68,10 @@ public class MainActivity extends AppCompatActivity
     private int gravityAlignCount = 0;
     private static final int GRAVITY_ALIGN_SAMPLES = 10;
     private float gravSumAx, gravSumAy, gravSumAz;
+
+    // 日志计数（方向检测用）
+    private int dirLogCounter = 0;
+    private static final int DIR_LOG_INTERVAL = 10; // 每10帧打印一次
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -181,8 +188,11 @@ public class MainActivity extends AppCompatActivity
             return;
         }
 
-        // 取当前姿态作为参考
+        // 退出校准引导，取当前姿态作为参考
+        poseCanvas.setCalibrationGuide(false);
         poseCanvas.calibrateForward();
+        tvStatus.setText("运行中");
+        tvStatus.setTextColor(0xFF4CAF50);
         Toast.makeText(this, "校准成功 ✓ 正前方已记录", Toast.LENGTH_SHORT).show();
 
         Log.d(TAG, "Forward calibrated: Roll=" + latestRoll +
@@ -208,6 +218,7 @@ public class MainActivity extends AppCompatActivity
     private void updatePoseDisplay() {
         // 从 volatile 读取最新四元数, 更新画布
         poseCanvas.updateAttitude(latestQw, latestQx, latestQy, latestQz);
+        poseCanvas.setRawGyro(rawGx, rawGy, rawGz);
 
         // 更新陀螺仪调试数据
         float[] bias = imu3dof.getBias();
@@ -265,12 +276,41 @@ public class MainActivity extends AppCompatActivity
 
                 Log.d(TAG, String.format("Gravity aligned: g=(%.2f, %.2f, %.2f)",
                     avgAx, avgAy, avgAz));
+                Log.d(TAG, "========================================");
+                Log.d(TAG, "【方向检测】请分别朝上下左右转头");
+                Log.d(TAG, "观察下方日志中哪些轴值在变化");
+                Log.d(TAG, "========================================");
+
+                // 进入校准引导模式
+                runOnUiThread(() -> {
+                    poseCanvas.setCalibrationGuide(true);
+                    tvStatus.setText("请转头观察方向");
+                    tvStatus.setTextColor(0xFFFFA500);
+                });
+
+                // 设置方向日志回调
+                poseCanvas.setDirectionLogger((gx, gy, gz, pitch, yaw) -> {
+                    dirLogCounter++;
+                    if (dirLogCounter >= DIR_LOG_INTERVAL) {
+                        dirLogCounter = 0;
+                        float gyroMag = (float) Math.sqrt(gx*gx + gy*gy + gz*gz);
+                        if (gyroMag > 0.05f) { // 有动作时才打印
+                            Log.d(TAG, String.format("[方向] GYRO: X=%+.3f Y=%+.3f Z=%+.3f  |  PITCH=%+.1f YAW=%+.1f",
+                                gx, gy, gz, pitch, yaw));
+                        }
+                    }
+                });
             }
             return; // 对齐中不更新姿态
         }
 
         // 转换为纳秒时间戳
         long timestampNs = sec * 1_000_000_000L + usec * 1000L;
+
+        // 保存原始陀螺仪（方向检测用）
+        rawGx = gyroX;
+        rawGy = gyroY;
+        rawGz = gyroZ;
 
         // 送入 Monado 风格 3DOF 融合器
         imu3dof.update(timestampNs, accX, accY, accZ, gyroX, gyroY, gyroZ);
