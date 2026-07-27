@@ -5,26 +5,26 @@ import android.graphics.*;
 import android.view.View;
 
 /**
- * 3DOF 姿态可视化画布
+ * 3DOF 姿态可视化画布 — HUD 风格
  *
- * 逻辑:
- * 1. 点击"校准正前方"时记录当前姿态四元数为参考
- * 2. 屏幕上的固定点/十字线表示"正前方"方向
- * 3. 眼镜转动时，根据相对姿态更新点的位置
- * 4. 始终显示"正前方"应该在的位置
+ * 显示:
+ * - 顶部罗盘条：360° 水平方位，菱形标记指示参考方向
+ * - 中心十字线：当前注视方向
+ * - 参考方向点：固定在空间中的方向标记，转头时移向边缘
+ * - 姿态数据：R/P/Y + 偏置信息
  */
 public class PoseCanvasView extends View {
 
-    private Paint gridPaint, axisPaint, targetPaint, infoPaint, horizonPaint;
+    private Paint gridPaint, axisPaint, targetPaint, infoPaint, compassPaint;
 
-    // 当前姿态 (来自 Madgwick AHRS)
-    private float rollDeg = 0.0f;   // 左右倾斜
-    private float pitchDeg = 0.0f;  // 俯仰
-    private float yawDeg = 0.0f;    // 偏航
+    // 当前姿态
+    private float rollDeg = 0.0f;
+    private float pitchDeg = 0.0f;
+    private float yawDeg = 0.0f;
 
-    // 陀螺仪偏置 (调试用)
+    // 陀螺仪调试数据
     private float biasX, biasY, biasZ;
-    private float gyroBiasedLen;    // 去偏后角速度长度
+    private float gyroBiasedLen;
 
     // 校准参考
     private boolean calibrated = false;
@@ -32,11 +32,8 @@ public class PoseCanvasView extends View {
     private float refPitch = 0.0f;
     private float refYaw = 0.0f;
 
-    // 目标屏幕位置 (经姿态补偿后)
+    // 参考方向屏幕位置
     private float targetX, targetY;
-
-    // 显示模式
-    private boolean showDebug = true;
 
     public PoseCanvasView(Context context) {
         super(context);
@@ -61,9 +58,9 @@ public class PoseCanvasView extends View {
         gridPaint.setAntiAlias(true);
 
         axisPaint = new Paint();
-        axisPaint.setColor(0x88FFFFFF);
+        axisPaint.setColor(0x66FFFFFF);
         axisPaint.setStyle(Paint.Style.STROKE);
-        axisPaint.setStrokeWidth(2);
+        axisPaint.setStrokeWidth(1);
         axisPaint.setAntiAlias(true);
 
         targetPaint = new Paint();
@@ -72,21 +69,18 @@ public class PoseCanvasView extends View {
         targetPaint.setAntiAlias(true);
 
         infoPaint = new Paint();
-        infoPaint.setColor(0xFFFFFFFF);
-        infoPaint.setTextSize(18);
+        infoPaint.setColor(0xCCFFFFFF);
+        infoPaint.setTextSize(16);
         infoPaint.setAntiAlias(true);
-        infoPaint.setFakeBoldText(true);
 
-        horizonPaint = new Paint();
-        horizonPaint.setColor(0x8844FF44);
-        horizonPaint.setStyle(Paint.Style.STROKE);
-        horizonPaint.setStrokeWidth(3);
-        horizonPaint.setAntiAlias(true);
+        compassPaint = new Paint();
+        compassPaint.setColor(0x6644FF44);
+        compassPaint.setStyle(Paint.Style.STROKE);
+        compassPaint.setStrokeWidth(2);
+        compassPaint.setAntiAlias(true);
+        compassPaint.setTextSize(11);
     }
 
-    /**
-     * 更新姿态数据 (由 UI 线程调用)
-     */
     public void updateAttitude(float rollDeg, float pitchDeg, float yawDeg) {
         this.rollDeg = rollDeg;
         this.pitchDeg = pitchDeg;
@@ -96,9 +90,6 @@ public class PoseCanvasView extends View {
         postInvalidate();
     }
 
-    /**
-     * 更新陀螺仪调试数据
-     */
     public void setGyroDebug(float biasX, float biasY, float biasZ, float gyroBiasedLen) {
         this.biasX = biasX;
         this.biasY = biasY;
@@ -106,9 +97,6 @@ public class PoseCanvasView extends View {
         this.gyroBiasedLen = gyroBiasedLen;
     }
 
-    /**
-     * 校准当前方向为"正前方"
-     */
     public void calibrateForward() {
         refRoll = rollDeg;
         refPitch = pitchDeg;
@@ -118,16 +106,15 @@ public class PoseCanvasView extends View {
         postInvalidate();
     }
 
-    /**
-     * 重置校准
-     */
     public void resetCalibration() {
         calibrated = false;
-        refRoll = 0;
-        refPitch = 0;
-        refYaw = 0;
+        refRoll = 0; refPitch = 0; refYaw = 0;
         calculateTargetPosition();
         postInvalidate();
+    }
+
+    public boolean isCalibrated() {
+        return calibrated;
     }
 
     private void calculateTargetPosition() {
@@ -140,27 +127,25 @@ public class PoseCanvasView extends View {
             return;
         }
 
-        // 相对姿态角 (当前 - 参考)
+        // 相对偏航角（水平方向差异）
         float deltaYaw = yawDeg - refYaw;
         float deltaPitch = pitchDeg - refPitch;
 
-        // 将角度偏移映射到屏幕坐标
-        // 假设 1° = 8px 的屏幕偏移 (视场角相关, 可调)
-        float sensitivity = 8.0f;
+        // 灵敏度：1° ≈ 10px
+        float sensitivity = 10.0f;
 
-        // Yaw 影响水平位置 (左右转头)
-        // Pitch 影响垂直位置 (上下点头)
+        // Yaw 左右，Pitch 上下
         targetX = cx - deltaYaw * sensitivity;
         targetY = cy + deltaPitch * sensitivity;
 
-        // 限制在屏幕范围内
-        float radius = Math.min(getWidth(), getHeight()) * 0.4f;
+        // 限制在屏幕范围内（留边距）
+        float maxR = Math.min(getWidth(), getHeight()) * 0.45f;
         float dx = targetX - cx;
         float dy = targetY - cy;
         float dist = (float) Math.sqrt(dx * dx + dy * dy);
-        if (dist > radius) {
-            targetX = cx + dx / dist * radius;
-            targetY = cy + dy / dist * radius;
+        if (dist > maxR) {
+            targetX = cx + dx / dist * maxR;
+            targetY = cy + dy / dist * maxR;
         }
     }
 
@@ -171,119 +156,180 @@ public class PoseCanvasView extends View {
         float cx = getWidth() / 2.0f;
         float cy = getHeight() / 2.0f;
 
-        drawGrid(canvas, cx, cy);
-        drawHorizon(canvas, cx, cy);
-        drawTarget(canvas);
+        // 1. 中心十字线（当前注视方向）
+        drawCrosshair(canvas, cx, cy);
+
+        // 2. 顶部罗盘条（水平方位）
+        drawCompass(canvas, cx);
+
+        // 3. 参考方向标记
+        drawReferenceMarker(canvas, cx, cy);
+
+        // 4. 姿态数据 + 偏置
         drawInfoText(canvas);
     }
 
-    private void drawGrid(Canvas canvas, float cx, float cy) {
-        // 十字线
-        canvas.drawLine(cx, 0, cx, getHeight(), gridPaint);
-        canvas.drawLine(0, cy, getWidth(), cy, gridPaint);
+    /**
+     * 中心十字线
+     */
+    private void drawCrosshair(Canvas canvas, float cx, float cy) {
+        int len = 16;
+        int gap = 4;
 
-        // 同心圆
-        float maxR = Math.min(getWidth(), getHeight()) * 0.4f;
-        for (float r = maxR / 3; r <= maxR; r += maxR / 3) {
-            canvas.drawCircle(cx, cy, r, gridPaint);
+        axisPaint.setStrokeWidth(1);
+        axisPaint.setColor(0x88FFFFFF);
+
+        // 水平线
+        canvas.drawLine(cx - len - gap, cy, cx - gap, cy, axisPaint);
+        canvas.drawLine(cx + gap, cy, cx + len + gap, cy, axisPaint);
+
+        // 垂直线
+        canvas.drawLine(cx, cy - len - gap, cx, cy - gap, axisPaint);
+        canvas.drawLine(cx, cy + gap, cx, cy + len + gap, axisPaint);
+
+        // 中心小点
+        axisPaint.setStyle(Paint.Style.FILL);
+        axisPaint.setColor(0x88FFFFFF);
+        canvas.drawCircle(cx, cy, 2, axisPaint);
+        axisPaint.setStyle(Paint.Style.STROKE);
+    }
+
+    /**
+     * 顶部罗盘条
+     */
+    private void drawCompass(Canvas canvas, float cx) {
+        float topY = 20;
+        float compassW = getWidth() - 40; // 左右各 20px 边距
+        float leftX = (getWidth() - compassW) / 2f;
+
+        // 罗盘背景弧线
+        compassPaint.setStrokeWidth(1);
+        compassPaint.setColor(0x33FFFFFF);
+        canvas.drawLine(leftX, topY, leftX + compassW, topY, compassPaint);
+
+        // 刻度：-90° ~ +90°
+        float degPerPx = 180f / compassW;
+        int markerInterval = 15; // 每15°一个刻度
+
+        for (int deg = -90; deg <= 90; deg += markerInterval) {
+            float px = leftX + (deg + 90) / 180f * compassW;
+            boolean isMajor = (deg % 45 == 0);
+
+            compassPaint.setStrokeWidth(isMajor ? 2 : 1);
+            compassPaint.setColor(isMajor ? 0x88FFFFFF : 0x44FFFFFF);
+            float tickLen = isMajor ? 8 : 4;
+            canvas.drawLine(px, topY, px, topY + tickLen, compassPaint);
+
+            // 大刻度标度数
+            if (isMajor && deg != 0) {
+                String label = deg + "°";
+                float tw = compassPaint.measureText(label);
+                canvas.drawText(label, px - tw / 2, topY + tickLen + 12, compassPaint);
+            }
         }
+
+        // 中心0°标记（当前注视方向）
+        compassPaint.setStrokeWidth(2);
+        compassPaint.setColor(0xAA44FF44);
+        float centerPx = leftX + 90f / 180f * compassW;
+        canvas.drawLine(centerPx, topY - 4, centerPx, topY + 10, compassPaint);
+
+        // 参考方向标记（菱形）
+        if (calibrated) {
+            float deltaYaw = yawDeg - refYaw;
+            // 将偏航角映射到罗盘位置
+            float refPx = leftX + ((-deltaYaw) + 90) / 180f * compassW;
+            // 限制在罗盘范围内
+            refPx = Math.max(leftX + 4, Math.min(leftX + compassW - 4, refPx));
+
+            // 绿色菱形
+            Paint diamond = new Paint();
+            diamond.setColor(0xFFFF4444);
+            diamond.setStyle(Paint.Style.FILL);
+            diamond.setAntiAlias(true);
+
+            Path path = new Path();
+            float ds = 5;
+            path.moveTo(refPx, topY - 2);
+            path.lineTo(refPx + ds, topY - 2 - ds);
+            path.lineTo(refPx, topY - 2 - ds * 2);
+            path.lineTo(refPx - ds, topY - 2 - ds);
+            path.close();
+            canvas.drawPath(path, diamond);
+        }
+
+        // 底部 R/P/Y 小字
+        compassPaint.setColor(0x88FFFFFF);
+        compassPaint.setTextSize(11);
+        String yawLabel = String.format("Y:%.0f°", yawDeg);
+        float tw = compassPaint.measureText(yawLabel);
+        canvas.drawText(yawLabel, leftX, topY + 28, compassPaint);
+        String pitchLabel = String.format("P:%.0f°", pitchDeg);
+        canvas.drawText(pitchLabel, leftX + compassW / 2 - compassPaint.measureText(pitchLabel) / 2, topY + 28, compassPaint);
+        String rollLabel = String.format("R:%.0f°", rollDeg);
+        canvas.drawText(rollLabel, leftX + compassW - compassPaint.measureText(rollLabel), topY + 28, compassPaint);
     }
 
-    private void drawHorizon(Canvas canvas, float cx, float cy) {
-        // 简化的人工地平线 (根据Roll旋转)
-        float lineLen = 300;
-        float rad = rollDeg * 0.0174533f;
-        float cosR = (float) Math.cos(rad);
-        float sinR = (float) Math.sin(rad);
-
-        float x1 = cx - lineLen * cosR;
-        float y1 = cy - lineLen * sinR;
-        float x2 = cx + lineLen * cosR;
-        float y2 = cy + lineLen * sinR;
-
-        canvas.save();
-
-        // 上半部分蓝色 (天空)
-        Path skyPath = new Path();
-        skyPath.moveTo(0, 0);
-        skyPath.lineTo(getWidth(), 0);
-        skyPath.lineTo(getWidth(), y2);
-        skyPath.lineTo(0, y1);
-        skyPath.close();
-
-        Paint skyPaint = new Paint();
-        skyPaint.setColor(0x22000088);
-        skyPaint.setStyle(Paint.Style.FILL);
-        canvas.drawPath(skyPath, skyPaint);
-
-        // 下半部分棕色 (地面)
-        Paint groundPaint = new Paint();
-        groundPaint.setColor(0x22448800);
-        groundPaint.setStyle(Paint.Style.FILL);
-
-        Path groundPath = new Path();
-        groundPath.moveTo(0, y1);
-        groundPath.lineTo(getWidth(), y2);
-        groundPath.lineTo(getWidth(), getHeight());
-        groundPath.lineTo(0, getHeight());
-        groundPath.close();
-        canvas.drawPath(groundPath, groundPaint);
-
-        canvas.restore();
-
-        // 地平线
-        canvas.drawLine(x1, y1, x2, y2, horizonPaint);
-    }
-
-    private void drawTarget(Canvas canvas) {
+    /**
+     * 参考方向标记
+     */
+    private void drawReferenceMarker(Canvas canvas, float cx, float cy) {
         if (!calibrated) {
-            // 未校准：显示提示
-            infoPaint.setTextSize(16);
-            infoPaint.setColor(0x88FFFFFF);
-            String msg = "\u70B9\u51FB\u201C\u6821\u51C6\u6B63\u524D\u65B9\u201D\u5F00\u59CB";
-            float tw = infoPaint.measureText(msg);
-            canvas.drawText(msg, targetX - tw / 2, targetY + 10, infoPaint);
+            targetPaint.setColor(0x88FFFFFF);
+            targetPaint.setTextSize(15);
+            String msg = "点击校准设置正前方";
+            float tw = targetPaint.measureText(msg);
+            canvas.drawText(msg, cx - tw / 2, cy + 5, targetPaint);
             return;
         }
 
-        // 已校准：显示红色瞄准点 + 十字
-        float r = 20;
+        // 红色参考方向圈 + 十字
+        float r = 12;
 
-        // 外圈
         targetPaint.setStyle(Paint.Style.STROKE);
-        targetPaint.setStrokeWidth(3);
+        targetPaint.setStrokeWidth(2);
         targetPaint.setColor(0xFFFF4444);
         canvas.drawCircle(targetX, targetY, r, targetPaint);
 
-        // 内圈
         targetPaint.setStyle(Paint.Style.FILL);
         targetPaint.setColor(0x88FF4444);
-        canvas.drawCircle(targetX, targetY, 6, targetPaint);
+        canvas.drawCircle(targetX, targetY, 4, targetPaint);
 
-        // 十字线
         targetPaint.setStyle(Paint.Style.STROKE);
-        canvas.drawLine(targetX - r * 1.5f, targetY, targetX + r * 1.5f, targetY, targetPaint);
-        canvas.drawLine(targetX, targetY - r * 1.5f, targetX, targetY + r * 1.5f, targetPaint);
+        canvas.drawLine(targetX - r * 1.3f, targetY, targetX + r * 1.3f, targetY, targetPaint);
+        canvas.drawLine(targetX, targetY - r * 1.3f, targetX, targetY + r * 1.3f, targetPaint);
+
+        // 标签
+        targetPaint.setStyle(Paint.Style.FILL);
+        targetPaint.setTextSize(12);
+        targetPaint.setColor(0xAAFF4444);
+        String label = "正前方";
+        float tw = targetPaint.measureText(label);
+        canvas.drawText(label, targetX - tw / 2, targetY - r - 6, targetPaint);
     }
 
+    /**
+     * 陀螺仪调试数据（左下角）
+     */
     private void drawInfoText(Canvas canvas) {
-        if (!showDebug) return;
-
-        infoPaint.setTextSize(15);
         infoPaint.setColor(0xAAFFFFFF);
+        infoPaint.setTextSize(14);
+
+        float bx = 8;
+        float by = getHeight() - 50;
 
         String calibStatus = calibrated ? "已校准 ✓" : "未校准";
-        String calibColor = calibrated ? "正前方" : "---";
+        canvas.drawText("校准: " + calibStatus, bx, by, infoPaint);
 
-        canvas.drawText("R "  + String.format("%+.1f°", rollDeg),   12, 24, infoPaint);
-        canvas.drawText("P " + String.format("%+.1f°", pitchDeg), 12, 44, infoPaint);
-        canvas.drawText("Y "   + String.format("%+.1f°", yawDeg),   12, 64, infoPaint);
-        canvas.drawText("校准: " + calibStatus, 12, 88, infoPaint);
-        canvas.drawText(String.format("B %.3f %.3f %.3f", biasX, biasY, biasZ), 12, 112, infoPaint);
-        canvas.drawText(String.format("|G| %.3f", gyroBiasedLen), 12, 132, infoPaint);
-    }
+        if (calibrated) {
+            float deltaYaw = yawDeg - refYaw;
+            float deltaPitch = pitchDeg - refPitch;
+            canvas.drawText(String.format("偏航: %+.1f°  俯仰: %+.1f°", deltaYaw, deltaPitch), bx, by + 16, infoPaint);
+        }
 
-    public boolean isCalibrated() {
-        return calibrated;
+        // 调试数据（更小的字）
+        infoPaint.setTextSize(11);
+        infoPaint.setColor(0x66FFFFFF);
+        canvas.drawText(String.format("B %.3f %.3f %.3f |G| %.3f", biasX, biasY, biasZ, gyroBiasedLen), bx, by + 32, infoPaint);
     }
 }
