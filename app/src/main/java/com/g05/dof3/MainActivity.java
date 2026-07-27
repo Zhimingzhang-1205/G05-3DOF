@@ -197,6 +197,10 @@ public class MainActivity extends AppCompatActivity
         // 从 volatile 读取最新数据, 更新画布
         poseCanvas.updateAttitude(latestRoll, latestPitch, latestYaw);
 
+        // 更新陀螺仪调试数据
+        float[] bias = imu3dof.getBias();
+        poseCanvas.setGyroDebug(bias[0], bias[1], bias[2], imu3dof.getGyroBiasedLength());
+
         // 更新文字显示 (降低频率)
         dataCounter++;
         if (dataCounter >= DATA_UPDATE_INTERVAL) {

@@ -22,6 +22,10 @@ public class PoseCanvasView extends View {
     private float pitchDeg = 0.0f;  // 俯仰
     private float yawDeg = 0.0f;    // 偏航
 
+    // 陀螺仪偏置 (调试用)
+    private float biasX, biasY, biasZ;
+    private float gyroBiasedLen;    // 去偏后角速度长度
+
     // 校准参考
     private boolean calibrated = false;
     private float refRoll = 0.0f;
@@ -90,6 +94,16 @@ public class PoseCanvasView extends View {
 
         calculateTargetPosition();
         postInvalidate();
+    }
+
+    /**
+     * 更新陀螺仪调试数据
+     */
+    public void setGyroDebug(float biasX, float biasY, float biasZ, float gyroBiasedLen) {
+        this.biasX = biasX;
+        this.biasY = biasY;
+        this.biasZ = biasZ;
+        this.gyroBiasedLen = gyroBiasedLen;
     }
 
     /**
@@ -261,10 +275,12 @@ public class PoseCanvasView extends View {
         String calibStatus = calibrated ? "已校准 ✓" : "未校准";
         String calibColor = calibrated ? "正前方" : "---";
 
-        canvas.drawText("Roll: "  + String.format("%+.1f°", rollDeg),  12, 24, infoPaint);
-        canvas.drawText("Pitch: " + String.format("%+.1f°", pitchDeg), 12, 44, infoPaint);
-        canvas.drawText("Yaw: "   + String.format("%+.1f°", yawDeg),   12, 64, infoPaint);
+        canvas.drawText("R "  + String.format("%+.1f°", rollDeg),   12, 24, infoPaint);
+        canvas.drawText("P " + String.format("%+.1f°", pitchDeg), 12, 44, infoPaint);
+        canvas.drawText("Y "   + String.format("%+.1f°", yawDeg),   12, 64, infoPaint);
         canvas.drawText("校准: " + calibStatus, 12, 88, infoPaint);
+        canvas.drawText(String.format("B %.3f %.3f %.3f", biasX, biasY, biasZ), 12, 112, infoPaint);
+        canvas.drawText(String.format("|G| %.3f", gyroBiasedLen), 12, 132, infoPaint);
     }
 
     public boolean isCalibrated() {

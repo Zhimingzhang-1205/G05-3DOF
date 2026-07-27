@@ -240,10 +240,10 @@ public class Imu3Dof {
 
         long durNs = useLongDuration ? DUR_300MS_NS : DUR_20MS_NS;
 
-        float gravityTolerance = 0.9f;  // 加速度偏离 1g 的容忍度
-        float gyroTolerance = 0.1f;      // 角速度静止阈值
-        float minTiltError = 0.05f;       // 最小修正角度（弧度）
-        float maxTiltError = 0.01f;       // 低于此视为已修完
+        float gravityTolerance = 0.5f;  // 加速度偏离 1g 容忍度（放宽）
+        float gyroTolerance = 0.5f;      // 角速度静止阈值（放宽，防漂移阻塞修正）
+        float minTiltError = 0.003f;     // 最小修正角度（更敏感）
+        float maxTiltError = 0.002f;     // 低于此视为已修完
 
         // ── 检测是否稳定 ──
         boolean isAccel = Math.abs(accelLength - 9.82f) >= gravityTolerance;
@@ -293,8 +293,8 @@ public class Imu3Dof {
 
         // ── 执行修正 ──
         if (errorAngle > minTiltError) {
-            float maxRadians = (float)(Math.PI * dt / 5.0);   // 180° 每 5s（运动时）
-            float minRadians = (float)(Math.PI * dt / 60.0);  // 180° 每 60s（静止时）
+            float maxRadians = (float)(Math.PI * dt / 2.0);   // 180° 每 2s（运动时，更快）
+            float minRadians = (float)(Math.PI * dt / 20.0);  // 180° 每 20s（静止时，更快）
 
             // 0.5 * gyro_length 作为单位比例因子
             float correction = 0.5f * gyroBiasedLength * maxRadians;
