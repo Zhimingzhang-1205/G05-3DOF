@@ -53,6 +53,9 @@ public class MainActivity extends AppCompatActivity
     private volatile float latestPitch = 0.0f;
     private volatile float latestYaw = 0.0f;
 
+    // 最近一次的四元数（用于 PoseCanvasView 的参考方向计算）
+    private volatile float latestQw = 1.0f, latestQx = 0, latestQy = 0, latestQz = 0;
+
     // 数据显示更新间隔
     private int dataCounter = 0;
     private static final int DATA_UPDATE_INTERVAL = 3; // 每3帧更新文字
@@ -203,8 +206,8 @@ public class MainActivity extends AppCompatActivity
      * UI 更新 (每 20ms)
      */
     private void updatePoseDisplay() {
-        // 从 volatile 读取最新数据, 更新画布
-        poseCanvas.updateAttitude(latestRoll, latestPitch, latestYaw);
+        // 从 volatile 读取最新四元数, 更新画布
+        poseCanvas.updateAttitude(latestQw, latestQx, latestQy, latestQz);
 
         // 更新陀螺仪调试数据
         float[] bias = imu3dof.getBias();
@@ -272,11 +275,17 @@ public class MainActivity extends AppCompatActivity
         // 送入 Monado 风格 3DOF 融合器
         imu3dof.update(timestampNs, accX, accY, accZ, gyroX, gyroY, gyroZ);
 
-        // 读取当前姿态
+        // 读取当前姿态（欧拉角 + 四元数）
         float[] euler = imu3dof.getEulerAnglesDeg();
         latestRoll = euler[0];
         latestPitch = euler[1];
         latestYaw = euler[2];
+
+        float[] quat = imu3dof.getQuaternion();
+        latestQw = quat[0];
+        latestQx = quat[1];
+        latestQy = quat[2];
+        latestQz = quat[3];
     }
 
     @Override
