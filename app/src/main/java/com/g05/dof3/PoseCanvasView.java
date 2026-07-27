@@ -39,6 +39,16 @@ public class PoseCanvasView extends View {
         initPaints();
     }
 
+    public PoseCanvasView(Context context, android.util.AttributeSet attrs) {
+        super(context, attrs);
+        initPaints();
+    }
+
+    public PoseCanvasView(Context context, android.util.AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr);
+        initPaints();
+    }
+
     private void initPaints() {
         gridPaint = new Paint();
         gridPaint.setColor(0x33FFFFFF);
