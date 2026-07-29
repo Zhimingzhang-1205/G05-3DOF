@@ -29,8 +29,8 @@ public class PoseCanvasView extends View {
     // 坐标：X=前向, Y=右, Z=上。透视以 Z 为深度，加前向距离为正
     // 桌面: X=右, Y=上, Z=前向(深度)
     private static final float TABLE_DEPTH = 4.0f;
-    private static final float TABLE_W = 6.72f;
-    private static final float TABLE_H = 3.78f;
+    private static final float TABLE_W = 2.688f;
+    private static final float TABLE_H = 1.512f;
     private static final float TABLE_DROP = 0.0f;
     private static final float[][] TABLE_CORNERS = {
         {-TABLE_W/2, -TABLE_DROP - TABLE_H/2, TABLE_DEPTH},
@@ -54,8 +54,10 @@ public class PoseCanvasView extends View {
         COLOR_Y,COLOR_X,COLOR_Y,COLOR_X,COLOR_Y,COLOR_X,COLOR_Y,COLOR_X,
         COLOR_Z,COLOR_Z,COLOR_Z,COLOR_Z
     };
-    private float cubeScale = 0.15f;
-    private static final float FOCAL = 400.0f;
+    private float cubeScale = 0.008f;
+    // 30° FOV: focal = (size/2) / tan(15°) * (600/size) = 300 / 0.2679 * 600/size
+    // 简化为: FOCAL * size/600  → FOCAL = 300/0.2679 = 1120
+    private static final float FOCAL = 1120.0f;
 
     private Paint linePaint, fillPaint, textPaint, axisLabelPaint;
     private Paint desktopFill, desktopBorder, desktopText;
