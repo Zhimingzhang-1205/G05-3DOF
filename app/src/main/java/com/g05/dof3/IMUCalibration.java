@@ -342,7 +342,70 @@ public class IMUCalibration {
             .putFloat("rm_20", rotMatrix[2][0]).putFloat("rm_21", rotMatrix[2][1]).putFloat("rm_22", rotMatrix[2][2])
             .putBoolean("calibrated", hasBiasScale).putBoolean("has_rotation", hasRotation)
             .apply();
+        // 同时保存到文件（防止升级丢失）
+        saveToFile(context);
         Log.d(TAG, "Calibration saved (bias/scale + axis rotation matrix)");
+    }
+
+    private void saveToFile(Context context) {
+        try {
+            java.io.File f = new java.io.File(context.getFilesDir(), "imu_calibration.xml");
+            java.io.FileWriter fw = new java.io.FileWriter(f);
+            fw.write("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n");
+            fw.write(String.format("  <float name=\"bias_x\" value=\"%.1f\" />\n", biasX));
+            fw.write(String.format("  <float name=\"bias_y\" value=\"%.1f\" />\n", biasY));
+            fw.write(String.format("  <float name=\"bias_z\" value=\"%.1f\" />\n", biasZ));
+            fw.write(String.format("  <float name=\"scale_x\" value=\"%.4f\" />\n", scaleX));
+            fw.write(String.format("  <float name=\"scale_y\" value=\"%.4f\" />\n", scaleY));
+            fw.write(String.format("  <float name=\"scale_z\" value=\"%.4f\" />\n", scaleZ));
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    fw.write(String.format("  <float name=\"rm_%d%d\" value=\"%.7f\" />\n", i, j, rotMatrix[i][j]));
+            fw.write(String.format("  <boolean name=\"calibrated\" value=\"%s\" />\n", hasBiasScale));
+            fw.write(String.format("  <boolean name=\"has_rotation\" value=\"%s\" />\n", hasRotation));
+            fw.write("</map>\n");
+            fw.close();
+        } catch (Exception e) {
+            Log.e(TAG, "saveToFile failed: " + e);
+        }
+    }
+
+    public void loadFromFile(Context context) {
+        try {
+            java.io.File f = new java.io.File(context.getFilesDir(), "imu_calibration.xml");
+            if (!f.exists()) return;
+            // 直接用文件内容覆盖 SharedPreferences
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            br.close();
+            String xml = sb.toString();
+            // 解析浮点数
+            biasX = parseFloatXml(xml, "bias_x");
+            biasY = parseFloatXml(xml, "bias_y");
+            biasZ = parseFloatXml(xml, "bias_z");
+            scaleX = parseFloatXml(xml, "scale_x");
+            scaleY = parseFloatXml(xml, "scale_y");
+            scaleZ = parseFloatXml(xml, "scale_z");
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    rotMatrix[i][j] = parseFloatXml(xml, String.format("rm_%d%d", i, j));
+            hasBiasScale = xml.contains("calibrated\" value=\"true");
+            hasRotation = xml.contains("has_rotation\" value=\"true");
+            Log.d(TAG, "Calibration loaded from file");
+        } catch (Exception e) {
+            Log.e(TAG, "loadFromFile failed: " + e);
+        }
+    }
+
+    private float parseFloatXml(String xml, String key) {
+        int idx = xml.indexOf(key + "\" value=\"");
+        if (idx < 0) return 0;
+        int start = idx + key.length() + 9;
+        int end = xml.indexOf("\"", start);
+        if (end < 0) return 0;
+        try { return Float.parseFloat(xml.substring(start, end)); } catch (Exception e) { return 0; }
     }
 
     public boolean load(Context context) {

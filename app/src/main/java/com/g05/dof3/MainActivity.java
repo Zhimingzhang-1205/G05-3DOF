@@ -9,6 +9,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.view.KeyEvent;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -97,6 +98,14 @@ public class MainActivity extends AppCompatActivity
 
         // 加载已有的校准数据
         hasCalibFlag = imuCalibration.load(this);
+        if (!hasCalibFlag) {
+            // 尝试从文件恢复（升级后 SharedPreferences 可能丢失）
+            imuCalibration.loadFromFile(this);
+            if (imuCalibration.hasCalibration()) {
+                imuCalibration.save(this); // 写回 SharedPreferences
+                hasCalibFlag = true;
+            }
+        }
         if (hasCalibFlag) {
             tvCalibInfo.setText("校准 ✓");
         } else {
@@ -109,6 +118,13 @@ public class MainActivity extends AppCompatActivity
             imu3Dof.setBias(prefs.getFloat("gyro_bias_x", 0),
                             prefs.getFloat("gyro_bias_y", 0),
                             prefs.getFloat("gyro_bias_z", 0));
+        }
+        // 加载传感器帧陀螺仪零偏
+        if (prefs.contains("imu_gyro_bias_x")) {
+            IMUManager.setGyroBias(
+                prefs.getFloat("imu_gyro_bias_x", 0),
+                prefs.getFloat("imu_gyro_bias_y", 0),
+                prefs.getFloat("imu_gyro_bias_z", 0));
         }
 
         // UI 更新循环
@@ -173,12 +189,24 @@ public class MainActivity extends AppCompatActivity
             }
             imu3Dof.calibrateGyroBias();
             float[] b = imu3Dof.getBias();
-            getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
-                .putFloat("gyro_bias_x", b[0])
-                .putFloat("gyro_bias_y", b[1])
-                .putFloat("gyro_bias_z", b[2])
-                .apply();
-            Toast.makeText(this, "静置校准完成 ✓", Toast.LENGTH_SHORT).show();
+            // 先清空再重新采集100帧传感器帧偏置
+            IMUManager.startGyroCalib();
+            uiHandler.postDelayed(() -> {
+                if (IMUManager.finishGyroCalib()) {
+                    float[] gb = IMUManager.getGyroBias();
+                    getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
+                        .putFloat("gyro_bias_x", b[0])
+                        .putFloat("gyro_bias_y", b[1])
+                        .putFloat("gyro_bias_z", b[2])
+                        .putFloat("imu_gyro_bias_x", gb[0])
+                        .putFloat("imu_gyro_bias_y", gb[1])
+                        .putFloat("imu_gyro_bias_z", gb[2])
+                        .apply();
+                    Toast.makeText(this, "静置校准完成 ✓", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "校准失败，请保持静止更久", Toast.LENGTH_SHORT).show();
+                }
+            }, 2000);
         });
 
         btnDesktopToggle.setOnClickListener(v -> {
@@ -433,10 +461,11 @@ public class MainActivity extends AppCompatActivity
         imuCalibration.correctToPhysical(rawAccX, rawAccY, rawAccZ, calibAcc);
         float cax = calibAcc[0], cay = calibAcc[1], caz = calibAcc[2];
 
-        // 调试数据（显示校准后的加速度）
-        debugRawGx = gyroX;
-        debugRawGy = gyroY;
-        debugRawGz = gyroZ;
+        // 调试数据：原始值 = 去偏后值 + 偏置
+        float[] gb = IMUManager.getGyroBias();
+        debugRawGx = gyroX + gb[0];
+        debugRawGy = gyroY + gb[1];
+        debugRawGz = gyroZ + gb[2];
         debugRawAx = cax;
         debugRawAy = cay;
         debugRawAz = caz;
@@ -517,10 +546,14 @@ public class MainActivity extends AppCompatActivity
         } else {
             // 校准完成时保存偏置
             float[] b = imu3Dof.getBias();
+            float[] gb = IMUManager.getGyroBias();
             getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
                 .putFloat("gyro_bias_x", b[0])
                 .putFloat("gyro_bias_y", b[1])
                 .putFloat("gyro_bias_z", b[2])
+                .putFloat("imu_gyro_bias_x", gb[0])
+                .putFloat("imu_gyro_bias_y", gb[1])
+                .putFloat("imu_gyro_bias_z", gb[2])
                 .apply();
             if (gravityAligned && !poseCanvas.isCalibrated()) {
                 uiHandler.post(() -> {
@@ -539,6 +572,19 @@ public class MainActivity extends AppCompatActivity
             tvStatus.setTextColor(0xFFF44336);
             Toast.makeText(MainActivity.this, error, Toast.LENGTH_LONG).show();
         });
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            calibrateForward();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (btnStaticCalib != null) btnStaticCalib.performClick();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override
