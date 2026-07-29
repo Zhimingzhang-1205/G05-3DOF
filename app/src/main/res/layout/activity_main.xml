@@ -10,8 +10,119 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- 桌面模式切换按钮 -->
+    <Button
+        android:id="@+id/btn_desktop_toggle"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="4dp"
+        android:text="D"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:backgroundTint="#66444444"
+        android:gravity="center" />
+
+    <!-- 六面校准覆盖层 -->
+    <LinearLayout
+        android:id="@+id/layout_calibration"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:visibility="gone"
+        android:background="#CC000000">
+
+        <TextView
+            android:id="@+id/tv_calib_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="加速度计六面校准"
+            android:textColor="#FFFFFFFF"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="16dp" />
+
+        <TextView
+            android:id="@+id/tv_calib_progress"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="面 1 / 6"
+            android:textColor="#FFAAAAAA"
+            android:textSize="14sp"
+            android:layout_marginBottom="8dp" />
+
+        <TextView
+            android:id="@+id/tv_calib_prompt"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="请将眼镜...设置姿势"
+            android:textColor="#FF44FF44"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:layout_marginBottom="24dp" />
+
+        <!-- 采集状态 -->
+        <TextView
+            android:id="@+id/tv_calib_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="请保持静止..."
+            android:textColor="#FFFFA500"
+            android:textSize="14sp"
+            android:layout_marginBottom="20dp" />
+
+        <!-- 进度条 -->
+        <ProgressBar
+            android:id="@+id/progress_calib"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="240dp"
+            android:layout_height="24dp"
+            android:max="100"
+            android:progress="0"
+            android:layout_marginBottom="24dp" />
+
+        <!-- 操作按钮 -->
+        <Button
+            android:id="@+id/btn_calib_collect"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:text="开始采集此面"
+            android:textSize="16sp"
+            android:backgroundTint="#FF4CAF50"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:layout_marginBottom="12dp"/>
+
+        <Button
+            android:id="@+id/btn_calib_skip"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="跳过此面"
+            android:textSize="12sp"
+            android:backgroundTint="#FF666666"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:layout_marginBottom="8dp"/>
+
+        <Button
+            android:id="@+id/btn_calib_cancel"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="取消校准"
+            android:textSize="12sp"
+            android:backgroundTint="#FFF44336"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp" />
+    </LinearLayout>
+
     <!-- 底部控制栏：两行，适应小屏 -->
     <LinearLayout
+        android:id="@+id/bottom_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
@@ -33,11 +144,23 @@
                 android:layout_width="0dp"
                 android:layout_height="36dp"
                 android:layout_weight="1"
-                android:text="校准"
-                android:textSize="12sp"
+                android:text="6面校准"
+                android:textSize="10sp"
                 android:backgroundTint="#FF2196F3"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:layout_marginEnd="2dp" />
+
+            <Button
+                android:id="@+id/btn_forward"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:text="正前方"
+                android:textSize="10sp"
+                android:backgroundTint="#FF00BCD4"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
                 android:layout_marginEnd="2dp" />
 
             <Button
@@ -46,23 +169,10 @@
                 android:layout_height="36dp"
                 android:layout_weight="1"
                 android:text="重置"
-                android:textSize="12sp"
+                android:textSize="10sp"
                 android:backgroundTint="#FFFF9800"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:layout_marginEnd="2dp" />
-
-            <TextView
-                android:id="@+id/tv_status"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:text="未启动"
-                android:textColor="#FF888888"
-                android:textSize="12sp"
-                android:gravity="center"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp"
-                android:background="#44888888"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
                 android:layout_marginEnd="2dp" />
 
             <Button
@@ -71,14 +181,14 @@
                 android:layout_height="36dp"
                 android:layout_weight="1"
                 android:text="启动"
-                android:textSize="12sp"
+                android:textSize="10sp"
                 android:backgroundTint="#FF4CAF50"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp" />
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp" />
 
         </LinearLayout>
 
-        <!-- 第二行：姿态数据 -->
+        <!-- 第二行：状态 + 姿态数据 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -87,6 +197,19 @@
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
             android:paddingBottom="4dp">
+
+            <TextView
+                android:id="@+id/tv_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="未启动"
+                android:textColor="#FF888888"
+                android:textSize="10sp"
+                android:gravity="center"
+                android:paddingStart="4dp"
+                android:paddingEnd="6dp"
+                android:background="#44888888"
+                android:layout_marginEnd="4dp" />
 
             <TextView
                 android:id="@+id/tv_attitude"
@@ -98,6 +221,17 @@
                 android:textSize="11sp"
                 android:fontFamily="monospace"
                 android:gravity="center" />
+
+            <TextView
+                android:id="@+id/tv_calib_info"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text=""
+                android:textColor="#FFAAAA44"
+                android:textSize="10sp"
+                android:fontFamily="monospace"
+                android:gravity="end"
+                android:paddingEnd="4dp" />
 
         </LinearLayout>
 

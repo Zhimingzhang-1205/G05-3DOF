@@ -27,9 +27,12 @@ public class Imu3Dof {
     private FifoFilter gyroFilter;       // 陀螺仪（用于偏置计算）
     private static final int FIFO_SIZE = 1000;
 
-    // ── 重力修正（Madgwick 风格） ──
+    // ── 重力修正（Madgwick 风格 + 自适应速率） ──
     private boolean gravEnabled = true;
-    private static final float BETA = 0.8f; // 修正增益（增大，依赖 Madgwick 处理偏置）
+    // BETA：重力修正增益
+    // 不区分动静（去掉自适应倍率，防止正反馈），统一使用温和修正
+    // 运动时 accel 偏离 1g 自动跳过，静止时每次修正量小但持续运行
+    private static final float BETA = 1.5f;
 
     // ── 陀螺仪偏置 ──
     private float biasX, biasY, biasZ;
@@ -38,7 +41,7 @@ public class Imu3Dof {
     private boolean autoCalibrate = true;
     private int calibrationCount = 0;
     private float calibSumX, calibSumY, calibSumZ;
-    private static final int CALIBRATION_SAMPLES = 50; // 约 0.25s @ 200Hz，快速完成
+    private static final int CALIBRATION_SAMPLES = 200; // ~5s @ 40Hz
 
     // ── 运行状态 ──
     private boolean initialized = false;  // 是否收到过第一帧
@@ -71,12 +74,13 @@ public class Imu3Dof {
         float gy = ay / len;
         float gz = az / len;
 
-        // 目标：设备坐标系的重力方向 → 世界坐标系 (0, -1, 0)（向下）
-        // rotateVector(gx, gy, gz) 应等于 (0, -1, 0)
-        // 计算从 (gx,gy,gz) 到 (0,-1,0) 的旋转四元数
+        // 目标：设备坐标系的重力方向 → 世界坐标系 (0, 0, 1)（Z+ 向上）
+        // 与 gravityCorrection() 中的 Z-up 约定保持一致
+        // rotateVector(gx, gy, gz) 应等于 (0, 0, 1)
+        // 计算从 (gx,gy,gz) 到 (0,0,1) 的旋转四元数
 
         float[] from = {gx, gy, gz};
-        float[] to = {0, -1, 0};
+        float[] to = {0, 0, 1};
 
         float cx = from[1]*to[2] - from[2]*to[1];
         float cy = from[2]*to[0] - from[0]*to[2];
@@ -219,6 +223,9 @@ public class Imu3Dof {
         lastAx = ax; lastAy = ay; lastAz = az;
         lastGx = gx; lastGy = gy; lastGz = gz;
 
+        // ── 推入 FIFO（用于偏置重校准和滤波） ──
+        gyroFilter.push(gx, gy, gz, timestampNs);
+
         // ── 去偏置 ──
         float gxB = gx - biasX;
         float gyB = gy - biasY;
@@ -265,8 +272,9 @@ public class Imu3Dof {
 
     private void gravityCorrection(float ax, float ay, float az, float dt) {
 
-        // 如果加速度偏离 1g 太多，跳过（可能在做加速运动）
-        if (Math.abs(accelLength - 9.82f) > 0.5f) return;
+        // 加速度或陀螺仪偏离静止 → 动态运动 → 跳过修正
+        if (Math.abs(accelLength - 9.82f) > 0.9f) return;
+
 
         // 归一化加速度（设备坐标系中的重力方向）
         float invLen = 1.0f / accelLength;
