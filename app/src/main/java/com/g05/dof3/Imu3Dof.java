@@ -32,16 +32,26 @@ public class Imu3Dof {
     // BETA：重力修正增益
     // 不区分动静（去掉自适应倍率，防止正反馈），统一使用温和修正
     // 运动时 accel 偏离 1g 自动跳过，静止时每次修正量小但持续运行
-    private static final float BETA = 1.5f;
+    private static final float BETA = 3.0f;
 
     // ── 陀螺仪偏置 ──
     private float biasX, biasY, biasZ;
+
+    // ── 防抖：低通滤波 ──
+    private float smoothGx, smoothGy, smoothGz;
+    private static final float FILTER_ALPHA = 0.08f;  // 更强防抖
+
+    // ── 运行时偏置跟踪 ──
+    private int stationaryCount = 0;
+    private static final float STATIC_GYRO_THRESHOLD = 0.08f;
+    private static final int STATIC_FRAMES_NEEDED = 30;  // ~0.3s @ 100Hz
+    private static final float BIAS_ADAPT_RATE = 0.002f;
 
     // ── 自动校准 ──
     private boolean autoCalibrate = true;
     private int calibrationCount = 0;
     private float calibSumX, calibSumY, calibSumZ;
-    private static final int CALIBRATION_SAMPLES = 200; // ~5s @ 40Hz
+    private static final int CALIBRATION_SAMPLES = 2000; // ~20s @ 100Hz（更准）
 
     // ── 运行状态 ──
     private boolean initialized = false;  // 是否收到过第一帧
@@ -52,6 +62,7 @@ public class Imu3Dof {
     private float gyroLength;
     private float gyroBiasedLength;
     private float deltaMs;
+    private float lastGxB, lastGyB, lastGzB;
 
     public Imu3Dof() {
         worldAccelFilter = new FifoFilter(FIFO_SIZE);
@@ -203,16 +214,19 @@ public class Imu3Dof {
         deltaMs = (float)(dt * 1000.0);
         lastTimestampNs = timestampNs;
 
-        // ── 自动校准阶段 ──
+        // ── 自动校准阶段（仅当陀螺仪静止时才采样） ──
         if (autoCalibrate && calibrationCount < CALIBRATION_SAMPLES) {
-            calibSumX += gx;
-            calibSumY += gy;
-            calibSumZ += gz;
-            calibrationCount++;
-            if (calibrationCount >= CALIBRATION_SAMPLES) {
-                biasX = calibSumX / CALIBRATION_SAMPLES;
-                biasY = calibSumY / CALIBRATION_SAMPLES;
-                biasZ = calibSumZ / CALIBRATION_SAMPLES;
+            float gMag = (float)Math.sqrt(gx*gx + gy*gy + gz*gz);
+            if (gMag < 2.0f) {  // 校准期放宽阈值
+                calibSumX += gx;
+                calibSumY += gy;
+                calibSumZ += gz;
+                calibrationCount++;
+                if (calibrationCount >= CALIBRATION_SAMPLES) {
+                    biasX = calibSumX / CALIBRATION_SAMPLES;
+                    biasY = calibSumY / CALIBRATION_SAMPLES;
+                    biasZ = calibSumZ / CALIBRATION_SAMPLES;
+                }
             }
             lastAx = ax; lastAy = ay; lastAz = az;
             lastGx = gx; lastGy = gy; lastGz = gz;
@@ -226,15 +240,40 @@ public class Imu3Dof {
         // ── 推入 FIFO（用于偏置重校准和滤波） ──
         gyroFilter.push(gx, gy, gz, timestampNs);
 
-        // ── 去偏置 ──
-        float gxB = gx - biasX;
-        float gyB = gy - biasY;
-        float gzB = gz - biasZ;
+        // ── 防抖低通滤波 ──
+        if (calibrationCount >= CALIBRATION_SAMPLES) {
+            smoothGx += FILTER_ALPHA * (gx - smoothGx);
+            smoothGy += FILTER_ALPHA * (gy - smoothGy);
+            smoothGz += FILTER_ALPHA * (gz - smoothGz);
+        } else {
+            smoothGx = gx; smoothGy = gy; smoothGz = gz;
+        }
+
+        // ── 去偏置（用平滑值） ──
+        float gxB = smoothGx - biasX;
+        float gyB = smoothGy - biasY;
+        float gzB = smoothGz - biasZ;
 
         // ── 统计值 ──
         accelLength = (float) Math.sqrt(ax * ax + ay * ay + az * az);
-        gyroLength = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
-        gyroBiasedLength = (float) Math.sqrt(gxB * gxB + gyB * gyB + gzB * gzB);
+        gyroLength = (float) Math.sqrt(smoothGx*smoothGx + smoothGy*smoothGy + smoothGz*smoothGz);
+        gyroBiasedLength = (float) Math.sqrt(gxB*gxB + gyB*gyB + gzB*gzB);
+
+        // ── 运行时偏置跟踪：静止时慢速更新 ──
+        if (gyroBiasedLength < STATIC_GYRO_THRESHOLD) {
+            stationaryCount = Math.min(stationaryCount + 1, STATIC_FRAMES_NEEDED + 10);
+            if (stationaryCount > STATIC_FRAMES_NEEDED) {
+                biasX += (gx - biasX) * BIAS_ADAPT_RATE;
+                biasY += (gy - biasY) * BIAS_ADAPT_RATE;
+                biasZ += (gz - biasZ) * BIAS_ADAPT_RATE;
+                gxB = smoothGx - biasX;
+                gyB = smoothGy - biasY;
+                gzB = smoothGz - biasZ;
+                gyroBiasedLength = (float) Math.sqrt(gxB*gxB + gyB*gyB + gzB*gzB);
+            }
+        } else {
+            stationaryCount = 0;
+        }
 
         // ── 陀螺仪积分 ──
         if (gyroBiasedLength > 0.0001f) {
@@ -273,7 +312,7 @@ public class Imu3Dof {
     private void gravityCorrection(float ax, float ay, float az, float dt) {
 
         // 加速度或陀螺仪偏离静止 → 动态运动 → 跳过修正
-        if (Math.abs(accelLength - 9.82f) > 0.9f) return;
+        if (Math.abs(accelLength - 9.82f) > 1.2f) return;
 
 
         // 归一化加速度（设备坐标系中的重力方向）
@@ -362,6 +401,20 @@ public class Imu3Dof {
     public float getGyroBiasedLength() { return gyroBiasedLength; }
     public float getDeltaMs() { return deltaMs; }
     public float[] getBias() { return new float[]{biasX, biasY, biasZ}; }
+    public float[] getLastBiasedGyro() { return new float[]{lastGxB, lastGyB, lastGzB}; }
+
+    public void resetWithoutBias() {
+        qw = 1.0f; qx = 0; qy = 0; qz = 0;
+        initialized = false;
+        gravityAligned = false;
+        worldAccelFilter.clear();
+        gyroFilter.clear();
+    }
+
+    public void setBias(float bx, float by, float bz) {
+        biasX = bx; biasY = by; biasZ = bz;
+        calibrationCount = CALIBRATION_SAMPLES; // 标记校准完成
+    }
 
     // ── FIFO 滤波器（内部类） ──
 

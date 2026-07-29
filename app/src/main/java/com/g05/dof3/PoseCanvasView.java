@@ -18,6 +18,7 @@ public class PoseCanvasView extends View {
     // 调试数据
     private float gyroBiasedLen;
     private float rawGx, rawGy, rawGz;
+    private float biasedGx, biasedGy, biasedGz;
     private float rawAx, rawAy, rawAz;
     private boolean calibrationGuide = false;
     private boolean desktopOnly = false;
@@ -27,17 +28,15 @@ public class PoseCanvasView extends View {
     // ── 虚拟桌面（世界空间固定，校准后定位） ──
     // 坐标：X=前向, Y=右, Z=上。透视 Z 为深度 + 前向偏移
     // 坐标：X=前向, Y=右, Z=上。透视以 Z 为深度，加前向距离为正
-    // 桌面: X=右, Y=上, Z=前向(深度)
+    // 桌面参数
     private static final float TABLE_DEPTH = 4.0f;
     private static final float TABLE_W = 2.688f;
     private static final float TABLE_H = 1.512f;
     private static final float TABLE_DROP = 0.0f;
-    private static final float[][] TABLE_CORNERS = {
-        {-TABLE_W/2, -TABLE_DROP - TABLE_H/2, TABLE_DEPTH},
-        { TABLE_W/2, -TABLE_DROP - TABLE_H/2, TABLE_DEPTH},
-        { TABLE_W/2, -TABLE_DROP + TABLE_H/2, TABLE_DEPTH},
-        {-TABLE_W/2, -TABLE_DROP + TABLE_H/2, TABLE_DEPTH},
-    };
+    private static final float TABLE_GAP = 0.05f; // 从中间面板边线的间距
+    private static final float TABLE_ANGLE = 0.5236f; // 30°
+    // 三个桌面（左/中/右）的 X 偏移
+    private static final float[] TABLE_X_OFFSETS = {-TABLE_GAP, 0, TABLE_GAP};
 
     // ── 立方体 ──
     private static final float[][] CUBE_VERT = {
@@ -105,7 +104,10 @@ public class PoseCanvasView extends View {
         computeRelativeQuat();
         postInvalidate();
     }
-    public void setGyroDebug(float bx, float by, float bz, float gLen) { this.gyroBiasedLen = gLen; }
+    public void setGyroDebug(float bx, float by, float bz, float gLen) {
+        this.biasedGx = bx; this.biasedGy = by; this.biasedGz = bz;
+        this.gyroBiasedLen = gLen;
+    }
     public void setRawGyro(float gx, float gy, float gz) { this.rawGx = gx; this.rawGy = gy; this.rawGz = gz; }
     public void setRawAccel(float ax, float ay, float az) { this.rawAx = ax; this.rawAy = ay; this.rawAz = az; }
 
@@ -155,72 +157,95 @@ public class PoseCanvasView extends View {
     }
 
     // ── 世界固定虚拟桌面 ──
-    // 坐标：X=前向, Y=右, Z=上
-    // 透视：Z(上)为深度，加前向距离偏移使其为正
-    // 屏幕：X(前向)为水平位置，Y(右)为垂直位置
+    // ── 三个世界固定桌面（左/中/右） ──
     private void drawDesktop(Canvas canvas, float cx, float cy, float size) {
         float focal = FOCAL * (size / 600.0f);
+        for (int p = 0; p < 3; p++)
+            drawPanel(canvas, cx, cy, focal, TABLE_X_OFFSETS[p], p == 1);
+    }
+    private void drawPanel(Canvas canvas, float cx, float cy, float focal, float xOff, boolean isCenter) {
+        float angle = isCenter ? 0 : (xOff < 0 ? -TABLE_ANGLE : TABLE_ANGLE);
+        float ca = (float)Math.cos(angle), sa = (float)Math.sin(angle);
+        float yb = -TABLE_DROP - TABLE_H/2, ye = -TABLE_DROP + TABLE_H/2;
+        float hingeX = isCenter ? 0 : (xOff < 0 ? -(TABLE_W/2 + TABLE_GAP) : (TABLE_W/2 + TABLE_GAP));
         float[][] proj = new float[4][2];
         int visible = 0;
         for (int i = 0; i < 4; i++) {
-            float[] p = rotateDesktop(TABLE_CORNERS[i][0], TABLE_CORNERS[i][1], TABLE_CORNERS[i][2]);
-            float depth = p[2] + 0.5f;  // Z=前向=深度
-            if (depth > 0.1f) visible++;
-            proj[i][0] = cx + p[0] * focal / Math.max(depth, 0.1f);  // X(右)=水平
-            proj[i][1] = cy - p[1] * focal / Math.max(depth, 0.1f);  // Y(上)=垂直
+            float lx, ly = (i == 0 || i == 3) ? yb : ye;
+            float wx, wz;
+            if (isCenter) {
+                lx = (i < 2 ? -TABLE_W/2 : TABLE_W/2);
+                wx = lx; wz = TABLE_DEPTH;
+            } else {
+                lx = (i < 2 ? 0 : TABLE_W) * (xOff < 0 ? -1 : 1);
+                wx = hingeX + lx*ca;
+                wz = TABLE_DEPTH - lx*sa;
+            }
+            float[] p = rotateDesktop(wx, ly, wz);
+            float d = p[2] + 0.5f;
+            if (d > 0.1f) visible++;
+            proj[i][0] = cx + p[0] * focal / Math.max(d, 0.1f);
+            proj[i][1] = cy - p[1] * focal / Math.max(d, 0.1f);
         }
-        if (visible < 2) return;
-
-        // 填充 + 边框
+        if (visible < 3) return;
         Path path = new Path();
         path.moveTo(proj[0][0], proj[0][1]);
         for (int i = 1; i < 4; i++) path.lineTo(proj[i][0], proj[i][1]);
         path.close();
         canvas.drawPath(path, desktopFill);
         canvas.drawPath(path, desktopBorder);
-
-        // 网格线
+        // 网格
         desktopBorder.setStrokeWidth(1);
         desktopBorder.setColor(Color.argb(80, 150, 200, 255));
-        for (int i = 1; i < 8; i++) {
-            float t = (float)i / 8;
-            for (int pass = 0; pass < 2; pass++) {
-                float x1, y1, z1 = TABLE_DEPTH;
-                float x2, y2, z2 = TABLE_DEPTH;
-                if (pass == 0) {
-                    x1 = -TABLE_W/2 + t*TABLE_W; y1 = -TABLE_DROP - TABLE_H/2;
-                    x2 = x1; y2 = -TABLE_DROP + TABLE_H/2;
-                } else {
-                    x1 = -TABLE_W/2; y1 = -TABLE_DROP - TABLE_H/2 + t*TABLE_H;
-                    x2 = TABLE_W/2; y2 = y1;
-                }
-                float[] p1 = rotateDesktop(x1, y1, z1);
-                float[] p2 = rotateDesktop(x2, y2, z2);
-                float d1 = p1[2] + 0.5f;
-                float d2 = p2[2] + 0.5f;
-                if (d1 > 0.05f && d2 > 0.05f) {
-                    float sx1 = cx + p1[0] * focal / d1;
-                    float sy1 = cy - p1[1] * focal / d1;
-                    float sx2 = cx + p2[0] * focal / d2;
-                    float sy2 = cy - p2[1] * focal / d2;
-                    canvas.drawLine(sx1, sy1, sx2, sy2, desktopBorder);
-                }
+        for (int i = 1; i < 6; i++) {
+            float t = (float)i / 6;
+            if (isCenter) {
+                float cx0 = -TABLE_W/2 + t*TABLE_W;
+                float[] pb = rotateDesktop(cx0, yb, TABLE_DEPTH);
+                float[] pt = rotateDesktop(cx0, ye, TABLE_DEPTH);
+                float db = pb[2]+0.5f, dt = pt[2]+0.5f;
+                if (db>0.05f && dt>0.05f)
+                    canvas.drawLine(cx+pb[0]*focal/db, cy-pb[1]*focal/db,
+                                    cx+pt[0]*focal/dt, cy-pt[1]*focal/dt, desktopBorder);
+                float cy0 = yb + t*TABLE_H;
+                float[] pl = rotateDesktop(-TABLE_W/2, cy0, TABLE_DEPTH);
+                float[] pr = rotateDesktop(TABLE_W/2, cy0, TABLE_DEPTH);
+                float dl = pl[2]+0.5f, dr = pr[2]+0.5f;
+                if (dl>0.05f && dr>0.05f)
+                    canvas.drawLine(cx+pl[0]*focal/dl, cy-pl[1]*focal/dl,
+                                    cx+pr[0]*focal/dr, cy-pr[1]*focal/dr, desktopBorder);
+            } else {
+                float sign = xOff < 0 ? -1f : 1f;
+                float loc = t * TABLE_W * sign;
+                float[] pb = rotateDesktop(hingeX + loc*ca, yb, TABLE_DEPTH - loc*sa);
+                float[] pt = rotateDesktop(hingeX + loc*ca, ye, TABLE_DEPTH - loc*sa);
+                float db = pb[2]+0.5f, dt = pt[2]+0.5f;
+                if (db>0.05f && dt>0.05f)
+                    canvas.drawLine(cx+pb[0]*focal/db, cy-pb[1]*focal/db,
+                                    cx+pt[0]*focal/dt, cy-pt[1]*focal/dt, desktopBorder);
+                float ly = yb + t*TABLE_H;
+                float[] pl = rotateDesktop(hingeX, ly, TABLE_DEPTH);
+                float[] pr = rotateDesktop(hingeX + TABLE_W*sign*ca, ly, TABLE_DEPTH - TABLE_W*sign*sa);
+                float dl = pl[2]+0.5f, dr = pr[2]+0.5f;
+                if (dl>0.05f && dr>0.05f)
+                    canvas.drawLine(cx+pl[0]*focal/dl, cy-pl[1]*focal/dl,
+                                    cx+pr[0]*focal/dr, cy-pr[1]*focal/dr, desktopBorder);
             }
         }
         desktopBorder.setStrokeWidth(2);
         desktopBorder.setColor(Color.argb(200, 100, 180, 255));
-
-        // 文字
-        float[] tp = rotateDesktop(-TABLE_W/2 + 0.08f, -TABLE_DROP + TABLE_H/2 - 0.10f, TABLE_DEPTH);
-        float td = tp[2] + 0.5f;
-        if (td > 0.1f) {
-            float tx = cx + tp[0] * focal / td;
-            float ty = cy - tp[1] * focal / td;
-            desktopText.setColor(Color.argb(200, 200, 220, 255));
-            desktopText.setTextSize(14);
-            String[] lines = {"G05 桌面", "---", "R: 0°", "P: 0°", "Y: 0°"};
-            for (int i = 0; i < lines.length; i++)
-                canvas.drawText(lines[i], tx, ty + i * 18, desktopText);
+        if (isCenter) {
+            float[] tp = rotateDesktop(0, 0, TABLE_DEPTH);  // 桌面中心
+            float td = tp[2] + 0.5f;
+            if (td > 0.1f) {
+                float tx = cx + tp[0] * focal / td;
+                float ty = cy - tp[1] * focal / td;
+                desktopText.setColor(Color.argb(200, 200, 220, 255));
+                desktopText.setTextSize(18);
+                desktopText.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText("Coray 3DOF", tx, ty, desktopText);
+                desktopText.setTextAlign(Paint.Align.LEFT);
+            }
         }
     }
 
@@ -333,8 +358,9 @@ public class PoseCanvasView extends View {
                 1.0f - 2.0f * (rqy * rqy + rqz * rqz)) * 57.29578f;
             canvas.drawText(String.format("R:%+.0f° P:%+.0f° Y:%+.0f°", roll, pitch, yaw), x, y + 18, textPaint);
         }
-        textPaint.setTextSize(11);
+        textPaint.setTextSize(10);
         textPaint.setColor(0xCCFFFFFF);
-        canvas.drawText(String.format("G:%.3f", gyroBiasedLen), x, y + 36, textPaint);
+        canvas.drawText(String.format("G%.2f B%.1f/%.1f/%.1f R%.1f/%.1f/%.1f",
+            gyroBiasedLen, biasedGx, biasedGy, biasedGz, rawGx, rawGy, rawGz), x, y + 36, textPaint);
     }
 }

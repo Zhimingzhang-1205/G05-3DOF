@@ -34,7 +34,7 @@ public class MainActivity extends AppCompatActivity
     // UI: 主界面
     private PoseCanvasView poseCanvas;
     private TextView tvAttitude, tvStatus, tvCalibInfo;
-    private Button btnToggle, btnCalibrate, btnForward, btnReset, btnDesktopToggle;
+    private Button btnToggle, btnCalibrate, btnForward, btnReset, btnDesktopToggle, btnStaticCalib;
 
     // UI: 校准界面
     private LinearLayout layoutCalibration;
@@ -62,6 +62,7 @@ public class MainActivity extends AppCompatActivity
     private int gravitySampleCount = 0;
     private float gravSumX, gravSumY, gravSumZ;
     private boolean gravityAligned = false;
+    private boolean autoForward = false; // 已保存偏置时自动正前方
 
     // ── 校准状态 ──
     private boolean inCalibrationMode = false;
@@ -101,6 +102,14 @@ public class MainActivity extends AppCompatActivity
         } else {
             tvCalibInfo.setText("需六面校准");
         }
+        // 加载已保存的陀螺仪偏置
+        android.content.SharedPreferences prefs =
+            getSharedPreferences("imu_calibration", MODE_PRIVATE);
+        if (prefs.contains("gyro_bias_x")) {
+            imu3Dof.setBias(prefs.getFloat("gyro_bias_x", 0),
+                            prefs.getFloat("gyro_bias_y", 0),
+                            prefs.getFloat("gyro_bias_z", 0));
+        }
 
         // UI 更新循环
         uiUpdateRunnable = new Runnable() {
@@ -133,6 +142,7 @@ public class MainActivity extends AppCompatActivity
         btnForward = findViewById(R.id.btn_forward);
         btnReset = findViewById(R.id.btn_reset);
         btnDesktopToggle = findViewById(R.id.btn_desktop_toggle);
+        btnStaticCalib = findViewById(R.id.btn_static_calib);
 
         // 校准界面
         layoutCalibration = findViewById(R.id.layout_calibration);
@@ -156,6 +166,21 @@ public class MainActivity extends AppCompatActivity
                 resetOrientation();
             }
         });
+        btnStaticCalib.setOnClickListener(v -> {
+            if (!isRunning) {
+                Toast.makeText(this, "请先启动", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            imu3Dof.calibrateGyroBias();
+            float[] b = imu3Dof.getBias();
+            getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
+                .putFloat("gyro_bias_x", b[0])
+                .putFloat("gyro_bias_y", b[1])
+                .putFloat("gyro_bias_z", b[2])
+                .apply();
+            Toast.makeText(this, "静置校准完成 ✓", Toast.LENGTH_SHORT).show();
+        });
+
         btnDesktopToggle.setOnClickListener(v -> {
             boolean show = !poseCanvas.isDesktopOnly();
             poseCanvas.setDesktopOnly(show);
@@ -301,7 +326,13 @@ public class MainActivity extends AppCompatActivity
         gravitySampleCount = 0;
         gravSumX = gravSumY = gravSumZ = 0;
         gravityAligned = false;
-        imu3Dof.reset();
+        // 不清除已加载的偏置，避免重新校准
+        imu3Dof.resetWithoutBias();
+
+        // 如有已保存偏置，启动后自动完成正前方
+        android.content.SharedPreferences prefs =
+            getSharedPreferences("imu_calibration", MODE_PRIVATE);
+        autoForward = prefs.contains("gyro_bias_x");
         baseRealtimeMs = System.currentTimeMillis();
 
         mcuNotifier.notifyStart();
@@ -430,6 +461,14 @@ public class MainActivity extends AppCompatActivity
                     tvStatus.setText("重力对齐完成");
                     tvStatus.setTextColor(0xFF4CAF50);
                 });
+
+                // 自动正前方
+                if (autoForward) {
+                    uiHandler.postDelayed(() -> {
+                        calibrateForward();
+                        autoForward = false;
+                    }, 300);
+                }
                 Log.d(TAG, String.format("Gravity aligned: (%.3f, %.3f, %.3f) len=%.3f",
                     avgX, avgY, avgZ, (float)Math.sqrt(avgX*avgX + avgY*avgY + avgZ*avgZ)));
             }
@@ -458,10 +497,10 @@ public class MainActivity extends AppCompatActivity
         latestQy = q[2];
         latestQz = q[3];
 
-        float[] bias = imu3Dof.getBias();
-        debugBiasX = bias[0];
-        debugBiasY = bias[1];
-        debugBiasZ = bias[2];
+        float[] biased = imu3Dof.getLastBiasedGyro();
+        debugBiasX = biased[0];
+        debugBiasY = biased[1];
+        debugBiasZ = biased[2];
         debugGyroLen = imu3Dof.getGyroBiasedLength();
 
         updateCalibUIStatus();
@@ -475,11 +514,20 @@ public class MainActivity extends AppCompatActivity
                 tvStatus.setText(status);
                 tvStatus.setTextColor(0xFFFFA500);
             });
-        } else if (gravityAligned && !poseCanvas.isCalibrated()) {
-            uiHandler.post(() -> {
-                tvStatus.setText("就绪 — 面向正前方点击校准");
-                tvStatus.setTextColor(0xFF4CAF50);
-            });
+        } else {
+            // 校准完成时保存偏置
+            float[] b = imu3Dof.getBias();
+            getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
+                .putFloat("gyro_bias_x", b[0])
+                .putFloat("gyro_bias_y", b[1])
+                .putFloat("gyro_bias_z", b[2])
+                .apply();
+            if (gravityAligned && !poseCanvas.isCalibrated()) {
+                uiHandler.post(() -> {
+                    tvStatus.setText("就绪 — 面向正前方点击校准");
+                    tvStatus.setTextColor(0xFF4CAF50);
+                });
+            }
         }
     }
 
