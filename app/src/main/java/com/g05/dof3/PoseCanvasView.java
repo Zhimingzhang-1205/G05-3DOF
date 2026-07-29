@@ -27,15 +27,16 @@ public class PoseCanvasView extends View {
     // ── 虚拟桌面（世界空间固定，校准后定位） ──
     // 坐标：X=前向, Y=右, Z=上。透视 Z 为深度 + 前向偏移
     // 坐标：X=前向, Y=右, Z=上。透视以 Z 为深度，加前向距离为正
-    private static final float TABLE_DIST = 2.0f;
-    private static final float TABLE_W = 1.6f;
-    private static final float TABLE_H = 0.9f;
-    private static final float TABLE_DROP = 0.35f;
+    // 桌面: X=右, Y=上, Z=前向(深度)
+    private static final float TABLE_DEPTH = 4.0f;
+    private static final float TABLE_W = 6.72f;
+    private static final float TABLE_H = 3.78f;
+    private static final float TABLE_DROP = 0.0f;
     private static final float[][] TABLE_CORNERS = {
-        {TABLE_DIST, -TABLE_W/2, -TABLE_DROP - TABLE_H/2},
-        {TABLE_DIST,  TABLE_W/2, -TABLE_DROP - TABLE_H/2},
-        {TABLE_DIST,  TABLE_W/2, -TABLE_DROP + TABLE_H/2},
-        {TABLE_DIST, -TABLE_W/2, -TABLE_DROP + TABLE_H/2},
+        {-TABLE_W/2, -TABLE_DROP - TABLE_H/2, TABLE_DEPTH},
+        { TABLE_W/2, -TABLE_DROP - TABLE_H/2, TABLE_DEPTH},
+        { TABLE_W/2, -TABLE_DROP + TABLE_H/2, TABLE_DEPTH},
+        {-TABLE_W/2, -TABLE_DROP + TABLE_H/2, TABLE_DEPTH},
     };
 
     // ── 立方体 ──
@@ -160,11 +161,11 @@ public class PoseCanvasView extends View {
         float[][] proj = new float[4][2];
         int visible = 0;
         for (int i = 0; i < 4; i++) {
-            float[] p = rotatePoint(TABLE_CORNERS[i][0], TABLE_CORNERS[i][1], TABLE_CORNERS[i][2]);
-            float depth = p[0];  // X=前向=深度
+            float[] p = rotateDesktop(TABLE_CORNERS[i][0], TABLE_CORNERS[i][1], TABLE_CORNERS[i][2]);
+            float depth = p[2] + 0.5f;  // Z=前向=深度
             if (depth > 0.1f) visible++;
-            proj[i][0] = cx + p[1] * focal / Math.max(depth, 0.1f);
-            proj[i][1] = cy - p[2] * focal / Math.max(depth, 0.1f);
+            proj[i][0] = cx + p[0] * focal / Math.max(depth, 0.1f);  // X(右)=水平
+            proj[i][1] = cy - p[1] * focal / Math.max(depth, 0.1f);  // Y(上)=垂直
         }
         if (visible < 2) return;
 
@@ -182,23 +183,24 @@ public class PoseCanvasView extends View {
         for (int i = 1; i < 8; i++) {
             float t = (float)i / 8;
             for (int pass = 0; pass < 2; pass++) {
-                float x1 = TABLE_DIST, y1, z1;
-                float x2 = TABLE_DIST, y2, z2;
+                float x1, y1, z1 = TABLE_DEPTH;
+                float x2, y2, z2 = TABLE_DEPTH;
                 if (pass == 0) {
-                    y1 = -TABLE_W/2 + t*TABLE_W; z1 = -TABLE_DROP - TABLE_H/2;
-                    y2 = y1; z2 = -TABLE_DROP + TABLE_H/2;
+                    x1 = -TABLE_W/2 + t*TABLE_W; y1 = -TABLE_DROP - TABLE_H/2;
+                    x2 = x1; y2 = -TABLE_DROP + TABLE_H/2;
                 } else {
-                    y1 = -TABLE_W/2; z1 = -TABLE_DROP - TABLE_H/2 + t*TABLE_H;
-                    y2 = TABLE_W/2; z2 = z1;
+                    x1 = -TABLE_W/2; y1 = -TABLE_DROP - TABLE_H/2 + t*TABLE_H;
+                    x2 = TABLE_W/2; y2 = y1;
                 }
-                float[] p1 = rotatePoint(x1, y1, z1);
-                float[] p2 = rotatePoint(x2, y2, z2);
-                float d1 = p1[0], d2 = p2[0];
+                float[] p1 = rotateDesktop(x1, y1, z1);
+                float[] p2 = rotateDesktop(x2, y2, z2);
+                float d1 = p1[2] + 0.5f;
+                float d2 = p2[2] + 0.5f;
                 if (d1 > 0.05f && d2 > 0.05f) {
-                    float sx1 = cx + p1[1] * focal / d1;
-                    float sy1 = cy - p1[2] * focal / d1;
-                    float sx2 = cx + p2[1] * focal / d2;
-                    float sy2 = cy - p2[2] * focal / d2;
+                    float sx1 = cx + p1[0] * focal / d1;
+                    float sy1 = cy - p1[1] * focal / d1;
+                    float sx2 = cx + p2[0] * focal / d2;
+                    float sy2 = cy - p2[1] * focal / d2;
                     canvas.drawLine(sx1, sy1, sx2, sy2, desktopBorder);
                 }
             }
@@ -207,11 +209,11 @@ public class PoseCanvasView extends View {
         desktopBorder.setColor(Color.argb(200, 100, 180, 255));
 
         // 文字
-        float[] tp = rotatePoint(TABLE_DIST, -TABLE_W/2 + 0.08f, -TABLE_DROP + TABLE_H/2 - 0.10f);
-        float td = tp[0];
+        float[] tp = rotateDesktop(-TABLE_W/2 + 0.08f, -TABLE_DROP + TABLE_H/2 - 0.10f, TABLE_DEPTH);
+        float td = tp[2] + 0.5f;
         if (td > 0.1f) {
-            float tx = cx + tp[1] * focal / td;
-            float ty = cy - tp[2] * focal / td;
+            float tx = cx + tp[0] * focal / td;
+            float ty = cy - tp[1] * focal / td;
             desktopText.setColor(Color.argb(200, 200, 220, 255));
             desktopText.setTextSize(14);
             String[] lines = {"G05 桌面", "---", "R: 0°", "P: 0°", "Y: 0°"};
@@ -220,9 +222,18 @@ public class PoseCanvasView extends View {
         }
     }
 
-    // ── 用当前四元数旋转世界点（不做相对化，世界坐标系直接转） ──
+    // ── 用相对四元数旋转世界点 ──
     private float[] rotatePoint(float wx, float wy, float wz) {
-        float qw = this.qw, qx = this.qx, qy = this.qy, qz = this.qz;
+        return rotateQuat(wx, wy, wz, rqw, rqx, rqy, rqz);
+    }
+
+    // ── 桌面专用：摄像机与立方体反向旋转（左转→世界右移） ──
+    private float[] rotateDesktop(float wx, float wy, float wz) {
+        return rotateQuat(wx, wy, wz, rqw, -rqx, -rqy, -rqz);
+    }
+
+    private float[] rotateQuat(float wx, float wy, float wz,
+                                float qw, float qx, float qy, float qz) {
         float px = qw * wx + qy * wz - qz * wy;
         float py = qw * wy - qx * wz + qz * wx;
         float pz = qw * wz + qx * wy - qy * wx;
@@ -249,7 +260,7 @@ public class PoseCanvasView extends View {
 
     // ── 立方体 ──
     private void drawCube(Canvas canvas, float cx, float cy, float size) {
-        float s = size * 0.10f * cubeScale;
+        float s = size * 0.18f * cubeScale;
         float[][] proj = new float[8][2];
         float[] depths = new float[8];
         float focal = FOCAL * (size / 600.0f);
@@ -259,10 +270,10 @@ public class PoseCanvasView extends View {
             float vy = CUBE_VERT[i][1] * s;
             float vz = CUBE_VERT[i][2] * s;
             float[] r = rotatePoint(vx, vy, vz);
-            float depth = r[0] + s * 3.0f;  // X=前向=深度，与桌面一致
-            proj[i][0] = cx + r[1] * focal / Math.max(depth, 0.1f);  // Y=右→水平
-            proj[i][1] = cy - r[2] * focal / Math.max(depth, 0.1f);  // Z=上→垂直
-            depths[i] = r[0];
+            float zView = r[2] + s * 3.0f;  // Z(上)=深度
+            proj[i][0] = cx + r[0] * focal / Math.max(zView, 0.1f);  // X(前)=水平
+            proj[i][1] = cy - r[1] * focal / Math.max(zView, 0.1f);  // Y(右)=垂直
+            depths[i] = r[2];
         }
 
         int[] order = {0,1,2,3,4,5,6,7,8,9,10,11};
@@ -292,10 +303,10 @@ public class PoseCanvasView extends View {
     private void drawAxisLabel(Canvas canvas, float cx, float cy, float s,
                                 float dx, float dy, float dz, String label, int color) {
         float[] r = rotatePoint(dx * s * 1.6f, dy * s * 1.6f, dz * s * 1.6f);
-        float depth = r[0] + s * 3.0f;
+        float zView = r[2] + s * 3.0f;
         float focal = FOCAL * (Math.min(getWidth(), getHeight()) / 600.0f);
-        float sx = cx + r[1] * focal / Math.max(depth, 0.1f);
-        float sy = cy - r[2] * focal / Math.max(depth, 0.1f);
+        float sx = cx + r[0] * focal / Math.max(zView, 0.1f);
+        float sy = cy - r[1] * focal / Math.max(zView, 0.1f);
         axisLabelPaint.setColor(color);
         float tw = axisLabelPaint.measureText(label);
         canvas.drawText(label, sx - tw / 2, sy + 10, axisLabelPaint);
