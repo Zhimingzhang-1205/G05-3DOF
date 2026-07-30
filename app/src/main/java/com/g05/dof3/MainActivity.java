@@ -132,7 +132,7 @@ public class MainActivity extends AppCompatActivity
 
                     float[] euler = imu3Dof.getEulerAnglesDeg();
                     tvAttitude.setText(String.format("R:%.1f  P:%.1f  Y:%.1f  |G| %.2f",
-                        euler[0], euler[1], euler[2], debugGyroLen));
+                        euler[1], euler[0], euler[2], debugGyroLen));
                 }
                 uiHandler.postDelayed(this, UI_UPDATE_MS);
             }
