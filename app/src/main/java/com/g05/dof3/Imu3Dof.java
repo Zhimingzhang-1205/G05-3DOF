@@ -39,7 +39,8 @@ public class Imu3Dof {
 
     // ── 防抖：低通滤波 ──
     private float smoothGx, smoothGy, smoothGz;
-    private static final float FILTER_ALPHA = 0.08f;  // 更强防抖
+    private static final float FILTER_ALPHA = 0.6f;   // 低延迟
+    private static final float GYRO_DEADBAND = 0.015f; // 死区：低于此值归零
 
     // ── 运行时偏置跟踪 ──
     private int stationaryCount = 0;
@@ -257,6 +258,12 @@ public class Imu3Dof {
         // ── 统计值 ──
         accelLength = (float) Math.sqrt(ax * ax + ay * ay + az * az);
         gyroLength = (float) Math.sqrt(smoothGx*smoothGx + smoothGy*smoothGy + smoothGz*smoothGz);
+        gyroBiasedLength = (float) Math.sqrt(gxB*gxB + gyB*gyB + gzB*gzB);
+
+        // ── 死区滤波：消除微小抖动（不增加延迟） ──
+        if (Math.abs(gxB) < GYRO_DEADBAND) gxB = 0;
+        if (Math.abs(gyB) < GYRO_DEADBAND) gyB = 0;
+        if (Math.abs(gzB) < GYRO_DEADBAND) gzB = 0;
         gyroBiasedLength = (float) Math.sqrt(gxB*gxB + gyB*gyB + gzB*gzB);
 
         // ── 运行时偏置跟踪：静止时慢速更新 ──
