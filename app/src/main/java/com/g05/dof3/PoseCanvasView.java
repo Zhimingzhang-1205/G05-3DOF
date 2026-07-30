@@ -355,7 +355,7 @@ public class PoseCanvasView extends View {
             float yaw   = (float) Math.atan2(
                 2.0f * (rqw * rqz + rqx * rqy),
                 1.0f - 2.0f * (rqy * rqy + rqz * rqz)) * 57.29578f;
-            canvas.drawText(String.format("R:%+.0f° P:%+.0f° Y:%+.0f°", roll, pitch, yaw), x, y + 18, textPaint);
+            canvas.drawText(String.format("R:%+.0f° P:%+.0f° Y:%+.0f°", yaw, roll, pitch), x, y + 18, textPaint);
         }
         textPaint.setTextSize(10);
         textPaint.setColor(0xCCFFFFFF);
