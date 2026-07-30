@@ -63,6 +63,7 @@ public class Imu3Dof {
     // ── 运行状态 ──
     private boolean initialized = false;  // 是否收到过第一帧
     private boolean gravityAligned = false; // 是否已完成重力对齐
+    private int gyroSkipFrames = 0;         // 偏置更新后跳过陀螺仪积分的帧数
 
     // ── 调试统计 ──
     private float accelLength;
@@ -137,6 +138,7 @@ public class Imu3Dof {
         worldAccelFilter.clear();
         gyroFilter.clear();
         biasX = 0; biasY = 0; biasZ = 0;
+        gyroSkipFrames = 0;
 
         if (autoCalibrate) {
             calibrationCount = 0;
@@ -174,17 +176,21 @@ public class Imu3Dof {
         if (gyroFilter.count() < 50) return;
 
         float sx = 0, sy = 0, sz = 0;
+        float maxMag = 0;
         int n = 0;
         int samples = Math.min(gyroFilter.count(), 60);
         for (int i = gyroFilter.count() - samples; i < gyroFilter.count(); i++) {
             float[] v = gyroFilter.get(i);
             sx += v[0]; sy += v[1]; sz += v[2];
+            float mag = (float)Math.sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
+            if (mag > maxMag) maxMag = mag;
             n++;
         }
-        if (n > 0) {
+        if (n > 0 && maxMag < STATIC_GYRO_THRESHOLD) {
             biasX = sx / n;
             biasY = sy / n;
             biasZ = sz / n;
+            gyroSkipFrames = 10;  // 跳过10帧陀螺仪积分，让重力修正稳定
         }
     }
 
@@ -224,7 +230,7 @@ public class Imu3Dof {
         // ── 自动校准阶段（仅当陀螺仪静止时才采样） ──
         if (autoCalibrate && calibrationCount < CALIBRATION_SAMPLES) {
             float gMag = (float)Math.sqrt(gx*gx + gy*gy + gz*gz);
-            if (gMag < 2.0f) {  // 校准期放宽阈值
+            if (gMag < 0.2f) {  // 严格阈值：排除慢速转头（~11°/s以下才采集）
                 calibSumX += gx;
                 calibSumY += gy;
                 calibSumZ += gz;
@@ -233,6 +239,7 @@ public class Imu3Dof {
                     biasX = calibSumX / CALIBRATION_SAMPLES;
                     biasY = calibSumY / CALIBRATION_SAMPLES;
                     biasZ = calibSumZ / CALIBRATION_SAMPLES;
+                    gyroSkipFrames = 10;
                 }
             }
             lastAx = ax; lastAy = ay; lastAz = az;
@@ -301,7 +308,7 @@ public class Imu3Dof {
         }
 
         // ── 陀螺仪积分 ──
-        if (gyroBiasedLength > 0.0001f) {
+        if (gyroBiasedLength > 0.0001f && gyroSkipFrames <= 0) {
             float rotAxisX = gxB / gyroBiasedLength;
             float rotAxisY = gyB / gyroBiasedLength;
             float rotAxisZ = gzB / gyroBiasedLength;
@@ -325,6 +332,8 @@ public class Imu3Dof {
         if (gravEnabled) {
             gravityCorrection(ax, ay, az, (float)dt);
         }
+
+        if (gyroSkipFrames > 0) gyroSkipFrames--;
 
         // ── 四元数归一化 ──
         normalizeQuat();
@@ -441,6 +450,7 @@ public class Imu3Dof {
         gravityAligned = false;
         worldAccelFilter.clear();
         gyroFilter.clear();
+        gyroSkipFrames = 0;
     }
 
     public void setBias(float bx, float by, float bz) {
