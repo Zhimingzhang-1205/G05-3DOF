@@ -230,7 +230,7 @@ public class Imu3Dof {
         // ── 自动校准阶段（仅当陀螺仪静止时才采样） ──
         if (autoCalibrate && calibrationCount < CALIBRATION_SAMPLES) {
             float gMag = (float)Math.sqrt(gx*gx + gy*gy + gz*gz);
-            if (gMag < 0.2f) {  // 严格阈值：排除慢速转头（~11°/s以下才采集）
+            if (gMag < 0.5f) {  // ~29°/s：允许微动，排除有意识转头
                 calibSumX += gx;
                 calibSumY += gy;
                 calibSumZ += gz;

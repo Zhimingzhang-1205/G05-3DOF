@@ -439,7 +439,7 @@ public class MainActivity extends AppCompatActivity
 
     private void stopIMU() {
         imuManager.stopReading();
-        visualYaw.stop();
+        try { visualYaw.stop(); } catch (Exception e) { Log.w(TAG, "vis stop err", e); }
         isRunning = false;
         mcuNotifier.notifyStop();
 
