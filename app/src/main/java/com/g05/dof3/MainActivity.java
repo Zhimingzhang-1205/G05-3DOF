@@ -35,7 +35,7 @@ public class MainActivity extends AppCompatActivity
     private static final int RC_CAMERA = 1001;
 
     private IMUManager imuManager;
-    private MadgwickImu imu3Dof;
+    private Imu3Dof imu3Dof;
     private MCUNotifier mcuNotifier;
     private IMUCalibration imuCalibration;
     private VisualYawTracker visualYaw;
@@ -103,8 +103,8 @@ public class MainActivity extends AppCompatActivity
         imuManager = new IMUManager();
         imuManager.setListener(this);
 
-        imu3Dof = new MadgwickImu();
-        // beta=0.033 gyroTrust=0.01 适合 ICM42688P @200Hz
+        imu3Dof = new Imu3Dof();
+        imu3Dof.setAutoCalibrate(true);
 
         mcuNotifier = new MCUNotifier();
         mcuNotifier.init();
@@ -211,6 +211,7 @@ public class MainActivity extends AppCompatActivity
                 Toast.makeText(this, "请先启动", Toast.LENGTH_SHORT).show();
                 return;
             }
+            imu3Dof.calibrateGyroBias();
             float[] b = imu3Dof.getBias();
             getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
                 .putFloat("gyro_bias_x", b[0])
@@ -409,7 +410,7 @@ public class MainActivity extends AppCompatActivity
         gravSumX = gravSumY = gravSumZ = 0;
         gravityAligned = false;
         // 不清除已加载的偏置，避免重新校准
-        imu3Dof.reset();
+        imu3Dof.resetWithoutBias();
 
         // 如有已保存偏置，启动后自动完成正前方
         android.content.SharedPreferences prefs =
@@ -430,7 +431,7 @@ public class MainActivity extends AppCompatActivity
                 android.content.res.ColorStateList.valueOf(0xFFF44336));
             btnToggle.setEnabled(true);
             poseCanvas.setCalibrationGuide(true);
-            tvStatus.setText("重力对齐中...");
+            tvStatus.setText("校准中...陀螺仪 0%");
             tvStatus.setTextColor(0xFFFFA500);
             Log.d(TAG, "IMU + Monado 3DOF started");
         }, 1000);
@@ -467,7 +468,9 @@ public class MainActivity extends AppCompatActivity
             return;
         }
 
-        // 不再需要运行时陀螺仪偏置重校准，Madgwick 隐式修正
+        // 运行时陀螺仪偏置重校准
+        imu3Dof.calibrateGyroBias();
+
         poseCanvas.setCalibrationGuide(false);
         poseCanvas.calibrateForward();
         tvStatus.setText("运行中 ✓");
@@ -582,17 +585,18 @@ public class MainActivity extends AppCompatActivity
             -bodyGyro[1], bodyGyro[2], -bodyGyro[0]);
 
         float[] q = imu3Dof.getQuaternion();
-        // Madgwick IMU 无传统偏置/校准进度概念
+        // 数据已通过硬编码映射 (Z,X,-Y) 输入 Imu3Dof，输出即体坐标系
+        // 残余轴间耦合由重力修正纠正，不再做二次旋转
         latestQw = q[0];
         latestQx = q[1];
         latestQy = q[2];
         latestQz = q[3];
 
-        float[] biased = imu3Dof.getBias();
+        float[] biased = imu3Dof.getLastBiasedGyro();
         debugBiasX = biased[0];
         debugBiasY = biased[1];
         debugBiasZ = biased[2];
-        debugGyroLen = (float)Math.sqrt(gyroX*gyroX + gyroY*gyroY + gyroZ*gyroZ); // raw gyro mag
+        debugGyroLen = imu3Dof.getGyroBiasedLength();
 
         // ── 视觉 yaw 修正：每秒对比 IMU yaw vs 视觉 yaw ──
         long nowMs = System.currentTimeMillis();
@@ -631,18 +635,27 @@ public class MainActivity extends AppCompatActivity
     }
 
     private void updateCalibUIStatus() {
-        // Madgwick IMU 不需要陀螺仪自动校准
-        float[] b = imu3Dof.getBias();
-        getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
-            .putFloat("gyro_bias_x", b[0])
-            .putFloat("gyro_bias_y", b[1])
-            .putFloat("gyro_bias_z", b[2])
-            .apply();
-        if (gravityAligned && !poseCanvas.isCalibrated()) {
+        if (imu3Dof.isCalibrating()) {
+            int pct = imu3Dof.getCalibrationProgress();
+            String status = "陀螺仪自动校准 " + pct + "%";
             uiHandler.post(() -> {
-                tvStatus.setText("就绪 — 面向正前方点击校准");
-                tvStatus.setTextColor(0xFF4CAF50);
+                tvStatus.setText(status);
+                tvStatus.setTextColor(0xFFFFA500);
             });
+        } else {
+            // 校准完成时保存偏置
+            float[] b = imu3Dof.getBias();
+            getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
+                .putFloat("gyro_bias_x", b[0])
+                .putFloat("gyro_bias_y", b[1])
+                .putFloat("gyro_bias_z", b[2])
+                .apply();
+            if (gravityAligned && !poseCanvas.isCalibrated()) {
+                uiHandler.post(() -> {
+                    tvStatus.setText("就绪 — 面向正前方点击校准");
+                    tvStatus.setTextColor(0xFF4CAF50);
+                });
+            }
         }
     }
 
