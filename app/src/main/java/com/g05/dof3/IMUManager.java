@@ -184,7 +184,16 @@ public class IMUManager {
             p.waitFor();
             Log.d(TAG, "disableImuDevice: echo 0 returned " + p.exitValue());
         } catch (Exception e) {
-            Log.w(TAG, "disableImuDevice failed: " + e);
+            Log.w(TAG, "disableImuDevice via su failed: " + e);
+            try {
+                // 部分设备不需要 su
+                FileOutputStream fos = new FileOutputStream("/dev/icm42688p_misc");
+                fos.write('0');
+                fos.close();
+                Log.d(TAG, "disableImuDevice: direct write done");
+            } catch (Exception e2) {
+                Log.w(TAG, "disableImuDevice direct write also failed: " + e2);
+            }
         }
     }
 
