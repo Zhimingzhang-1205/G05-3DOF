@@ -35,31 +35,7 @@ public class IMUManager {
     private static final float ACCEL_SCALE = 9.80665f / 8192.0f;       // m/s² per LSB
     private static final float GYRO_SCALE = 0.0174533f / 16.4f;        // rad/s per LSB
 
-    // ── 传感器帧陀螺仪零偏（与 Imu3Dof 体坐标偏置不同，这里纠正原始值） ──
-    // ── 传感器帧陀螺仪零偏 ──
-    private static float gyroBiasX = 0, gyroBiasY = 0, gyroBiasZ = 0;
-    private static float calibSumGx, calibSumGy, calibSumGz;
-    private static int calibCount;
-
-    public static void setGyroBias(float bx, float by, float bz) {
-        gyroBiasX = bx; gyroBiasY = by; gyroBiasZ = bz;
-    }
-    public static float[] getGyroBias() { return new float[]{gyroBiasX, gyroBiasY, gyroBiasZ}; }
-
-    /** 开始采集陀螺仪零偏（需保持静止） */
-    public static void startGyroCalib() { calibSumGx = 0; calibSumGy = 0; calibSumGz = 0; calibCount = 0; }
-    public static void addGyroCalibSample(float gx, float gy, float gz) {
-        calibSumGx += gx; calibSumGy += gy; calibSumGz += gz; calibCount++;
-    }
-    public static boolean finishGyroCalib() {
-        if (calibCount < 100) return false;
-        gyroBiasX = calibSumGx / calibCount;
-        gyroBiasY = calibSumGy / calibCount;
-        gyroBiasZ = calibSumGz / calibCount;
-        return true;
-    }
-
-    // 批量上报（200Hz 下每 5 帧 = 25ms 上报一次）
+    // 批量上报
     private static final int BATCH_SIZE = 1;
     private int batchCounter = 0;
 
@@ -276,19 +252,13 @@ public class IMUManager {
                 float gyroY = rawGyroY * GYRO_SCALE;
                 float gyroZ = rawGyroZ * GYRO_SCALE;
 
-                // 偏置采集（静置校准时使用）
-                addGyroCalibSample(gyroX, gyroY, gyroZ);
-
-                // 批量上报（降噪控制）
+                // 批量上报
                 batchCounter++;
                 if (batchCounter >= BATCH_SIZE) {
                     batchCounter = 0;
-                    float gx = gyroX - gyroBiasX;
-                    float gy = gyroY - gyroBiasY;
-                    float gz = gyroZ - gyroBiasZ;
                     if (listener != null)
                         listener.onImuData(lastTimestampSec, lastTimestampUsec,
-                            accX, accY, accZ, gx, gy, gz,
+                            accX, accY, accZ, gyroX, gyroY, gyroZ,
                             rawAccX, rawAccY, rawAccZ,
                             rawGyroX, rawGyroY, rawGyroZ);
                 }

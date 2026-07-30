@@ -42,11 +42,17 @@ public class Imu3Dof {
     private static final float FILTER_ALPHA = 0.6f;   // 低延迟
     private static final float GYRO_DEADBAND = 0.015f; // 死区：低于此值归零
 
-    // ── 运行时偏置跟踪 ──
+    // ── 运行时偏置跟踪（自适应速率） ──
     private int stationaryCount = 0;
     private static final float STATIC_GYRO_THRESHOLD = 0.08f;
     private static final int STATIC_FRAMES_NEEDED = 30;  // ~0.3s @ 100Hz
-    private static final float BIAS_ADAPT_RATE = 0.002f;
+    // 偏置适应速率：静止越久，跟踪越快（应对温度漂移）
+    private static final float BIAS_ADAPT_RATE_SLOW = 0.005f;   // 0.3s~3s
+    private static final float BIAS_ADAPT_RATE_MED  = 0.02f;    // 3s~10s
+    private static final float BIAS_ADAPT_RATE_FAST = 0.05f;    // >10s
+    private static final int STATIONARY_MED_FRAMES  = 300;      // ~3s @ 100Hz
+    private static final int STATIONARY_FAST_FRAMES = 1000;     // ~10s @ 100Hz
+    private float biasAdaptRate = BIAS_ADAPT_RATE_SLOW;
 
     // ── 自动校准 ──
     private boolean autoCalibrate = true;
@@ -266,13 +272,23 @@ public class Imu3Dof {
         if (Math.abs(gzB) < GYRO_DEADBAND) gzB = 0;
         gyroBiasedLength = (float) Math.sqrt(gxB*gxB + gyB*gyB + gzB*gzB);
 
-        // ── 运行时偏置跟踪：静止时慢速更新 ──
+        // ── 运行时偏置跟踪（自适应速率：静止越久跟踪越快） ──
         if (gyroBiasedLength < STATIC_GYRO_THRESHOLD) {
-            stationaryCount = Math.min(stationaryCount + 1, STATIC_FRAMES_NEEDED + 10);
+            stationaryCount = Math.min(stationaryCount + 1, STATIONARY_FAST_FRAMES + 10);
+
+            // 根据静止时间选择适应速率
+            if (stationaryCount > STATIONARY_FAST_FRAMES) {
+                biasAdaptRate = BIAS_ADAPT_RATE_FAST;
+            } else if (stationaryCount > STATIONARY_MED_FRAMES) {
+                biasAdaptRate = BIAS_ADAPT_RATE_MED;
+            } else if (stationaryCount > STATIC_FRAMES_NEEDED) {
+                biasAdaptRate = BIAS_ADAPT_RATE_SLOW;
+            }
+
             if (stationaryCount > STATIC_FRAMES_NEEDED) {
-                biasX += (gx - biasX) * BIAS_ADAPT_RATE;
-                biasY += (gy - biasY) * BIAS_ADAPT_RATE;
-                biasZ += (gz - biasZ) * BIAS_ADAPT_RATE;
+                biasX += (gx - biasX) * biasAdaptRate;
+                biasY += (gy - biasY) * biasAdaptRate;
+                biasZ += (gz - biasZ) * biasAdaptRate;
                 gxB = smoothGx - biasX;
                 gyB = smoothGy - biasY;
                 gzB = smoothGz - biasZ;
@@ -280,10 +296,15 @@ public class Imu3Dof {
             }
         } else {
             stationaryCount = 0;
+            biasAdaptRate = BIAS_ADAPT_RATE_SLOW;
         }
 
-        // ── 陀螺仪积分 ──
-        if (gyroBiasedLength > 0.0001f) {
+        // ── 陀螺仪积分（Fix C：静止 >3s 时冻结 yaw） ──
+        // 静止确认后跳过整个陀螺仪积分，重力修正仍然运行（维持 roll/pitch）
+        // yaw 在静止期间完全冻结，一旦检测到运动自动恢复积分
+        boolean yawFrozen = stationaryCount > STATIONARY_MED_FRAMES;
+
+        if (gyroBiasedLength > 0.0001f && !yawFrozen) {
             float rotAxisX = gxB / gyroBiasedLength;
             float rotAxisY = gyB / gyroBiasedLength;
             float rotAxisZ = gzB / gyroBiasedLength;
@@ -319,7 +340,8 @@ public class Imu3Dof {
     private void gravityCorrection(float ax, float ay, float az, float dt) {
 
         // 加速度或陀螺仪偏离静止 → 动态运动 → 跳过修正
-        if (Math.abs(accelLength - 9.82f) > 1.2f) return;
+        // 收紧阈值：正常佩戴时步行/点头产生的加速度变化 < 0.8 m/s²
+        if (Math.abs(accelLength - 9.82f) > 0.8f) return;
 
 
         // 归一化加速度（设备坐标系中的重力方向）

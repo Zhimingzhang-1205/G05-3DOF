@@ -119,13 +119,6 @@ public class MainActivity extends AppCompatActivity
                             prefs.getFloat("gyro_bias_y", 0),
                             prefs.getFloat("gyro_bias_z", 0));
         }
-        // 加载传感器帧陀螺仪零偏
-        if (prefs.contains("imu_gyro_bias_x")) {
-            IMUManager.setGyroBias(
-                prefs.getFloat("imu_gyro_bias_x", 0),
-                prefs.getFloat("imu_gyro_bias_y", 0),
-                prefs.getFloat("imu_gyro_bias_z", 0));
-        }
 
         // UI 更新循环
         uiUpdateRunnable = new Runnable() {
@@ -189,24 +182,12 @@ public class MainActivity extends AppCompatActivity
             }
             imu3Dof.calibrateGyroBias();
             float[] b = imu3Dof.getBias();
-            // 先清空再重新采集100帧传感器帧偏置
-            IMUManager.startGyroCalib();
-            uiHandler.postDelayed(() -> {
-                if (IMUManager.finishGyroCalib()) {
-                    float[] gb = IMUManager.getGyroBias();
-                    getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
-                        .putFloat("gyro_bias_x", b[0])
-                        .putFloat("gyro_bias_y", b[1])
-                        .putFloat("gyro_bias_z", b[2])
-                        .putFloat("imu_gyro_bias_x", gb[0])
-                        .putFloat("imu_gyro_bias_y", gb[1])
-                        .putFloat("imu_gyro_bias_z", gb[2])
-                        .apply();
-                    Toast.makeText(this, "静置校准完成 ✓", Toast.LENGTH_SHORT).show();
-                } else {
-                    Toast.makeText(this, "校准失败，请保持静止更久", Toast.LENGTH_SHORT).show();
-                }
-            }, 2000);
+            getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
+                .putFloat("gyro_bias_x", b[0])
+                .putFloat("gyro_bias_y", b[1])
+                .putFloat("gyro_bias_z", b[2])
+                .apply();
+            Toast.makeText(this, "静置校准完成 ✓", Toast.LENGTH_SHORT).show();
         });
 
         btnDesktopToggle.setOnClickListener(v -> {
@@ -462,10 +443,9 @@ public class MainActivity extends AppCompatActivity
         float cax = calibAcc[0], cay = calibAcc[1], caz = calibAcc[2];
 
         // 调试数据：原始值 = 去偏后值 + 偏置
-        float[] gb = IMUManager.getGyroBias();
-        debugRawGx = gyroX + gb[0];
-        debugRawGy = gyroY + gb[1];
-        debugRawGz = gyroZ + gb[2];
+        debugRawGx = gyroX;
+        debugRawGy = gyroY;
+        debugRawGz = gyroZ;
         debugRawAx = cax;
         debugRawAy = cay;
         debugRawAz = caz;
@@ -546,14 +526,10 @@ public class MainActivity extends AppCompatActivity
         } else {
             // 校准完成时保存偏置
             float[] b = imu3Dof.getBias();
-            float[] gb = IMUManager.getGyroBias();
             getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
                 .putFloat("gyro_bias_x", b[0])
                 .putFloat("gyro_bias_y", b[1])
                 .putFloat("gyro_bias_z", b[2])
-                .putFloat("imu_gyro_bias_x", gb[0])
-                .putFloat("imu_gyro_bias_y", gb[1])
-                .putFloat("imu_gyro_bias_z", gb[2])
                 .apply();
             if (gravityAligned && !poseCanvas.isCalibrated()) {
                 uiHandler.post(() -> {
