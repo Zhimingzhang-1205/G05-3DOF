@@ -4,6 +4,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.Surface;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -38,11 +39,15 @@ public class MainActivity extends AppCompatActivity
     private MCUNotifier mcuNotifier;
     private IMUCalibration imuCalibration;
     private VisualYawTracker visualYaw;
+    private boolean visualEnabled = false;  // 视觉纠正开关
+    private android.view.TextureView cameraPreview;
+    private android.widget.FrameLayout layoutCameraPreview;
+    private TextView tvVisualInfo;
 
     // UI: 主界面
     private PoseCanvasView poseCanvas;
     private TextView tvAttitude, tvStatus, tvCalibInfo;
-    private Button btnToggle, btnCalibrate, btnForward, btnReset, btnDesktopToggle, btnStaticCalib;
+    private Button btnToggle, btnCalibrate, btnForward, btnReset, btnDesktopToggle, btnStaticCalib, btnVisual;
 
     // UI: 校准界面
     private LinearLayout layoutCalibration;
@@ -173,6 +178,11 @@ public class MainActivity extends AppCompatActivity
         btnReset = findViewById(R.id.btn_reset);
         btnDesktopToggle = findViewById(R.id.btn_desktop_toggle);
         btnStaticCalib = findViewById(R.id.btn_static_calib);
+        btnVisual = findViewById(R.id.btn_visual);
+
+        cameraPreview = findViewById(R.id.camera_preview);
+        layoutCameraPreview = findViewById(R.id.layout_camera_preview);
+        tvVisualInfo = findViewById(R.id.tv_visual_info);
 
         // 校准界面
         layoutCalibration = findViewById(R.id.layout_calibration);
@@ -209,6 +219,34 @@ public class MainActivity extends AppCompatActivity
                 .putFloat("gyro_bias_z", b[2])
                 .apply();
             Toast.makeText(this, "静置校准完成 ✓", Toast.LENGTH_SHORT).show();
+        });
+
+        btnVisual.setOnClickListener(v -> {
+            visualEnabled = !visualEnabled;
+            if (visualEnabled) {
+                btnVisual.setBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(0xFF4CAF50));
+                layoutCameraPreview.setVisibility(View.VISIBLE);
+                Toast.makeText(this, "视觉纠正已开启", Toast.LENGTH_SHORT).show();
+            } else {
+                btnVisual.setBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(0xFF666666));
+                layoutCameraPreview.setVisibility(View.GONE);
+                Toast.makeText(this, "视觉纠正已关闭", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        // 摄像头预览 SurfaceTexture 监听
+        cameraPreview.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+            @Override public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int w, int h) {
+                visualYaw.setPreviewSurface(new Surface(st));
+            }
+            @Override public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int w, int h) {}
+            @Override public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) {
+                visualYaw.setPreviewSurface(null);
+                return true;
+            }
+            @Override public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) {}
         });
 
         btnDesktopToggle.setOnClickListener(v -> {
@@ -559,7 +597,7 @@ public class MainActivity extends AppCompatActivity
 
         // ── 视觉 yaw 修正：每秒对比 IMU yaw vs 视觉 yaw ──
         long nowMs = System.currentTimeMillis();
-        if (gravityAligned && visualYaw.isRunning() && lastYawCheckMs > 0
+        if (gravityAligned && visualEnabled && visualYaw.isRunning() && lastYawCheckMs > 0
                 && nowMs - lastYawCheckMs >= YAW_CHECK_MS) {
             // 从四元数提取 yaw (绕垂直轴旋转)
             float imuYaw = (float)Math.toDegrees(Math.atan2(

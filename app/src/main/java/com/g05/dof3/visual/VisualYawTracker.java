@@ -64,6 +64,7 @@ public class VisualYawTracker {
     private CameraManager cameraManager;
     private CameraDevice camera;
     private ImageReader imageReader;
+    private Surface previewSurface;  // 可选的预览 Surface
     private HandlerThread camThread;
     private Handler camHandler;
     private String camId;
@@ -83,6 +84,11 @@ public class VisualYawTracker {
     }
 
     public void setCallback(YawCallback cb) { this.callback = cb; }
+
+    /** 设置预览 Surface（可选，用于左上角小窗显示） */
+    public void setPreviewSurface(Surface surface) {
+        this.previewSurface = surface;
+    }
 
     /** 启动摄像头 + 视觉跟踪 */
     public void start() {
@@ -144,12 +150,17 @@ public class VisualYawTracker {
 
     private void startPreview() {
         try {
-            Surface surface = imageReader.getSurface();
+            Surface imageSurface = imageReader.getSurface();
+            List<Surface> surfaces = new ArrayList<>();
+            surfaces.add(imageSurface);
+            if (previewSurface != null) surfaces.add(previewSurface);
+
             CaptureRequest.Builder b = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            b.addTarget(surface);
+            b.addTarget(imageSurface);
+            if (previewSurface != null) b.addTarget(previewSurface);
             // 降低帧率到 10fps 省功耗
             b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new android.util.Range<>(5, 10));
-            camera.createCaptureSession(java.util.Collections.singletonList(surface),
+            camera.createCaptureSession(surfaces,
                 new CameraCaptureSession.StateCallback() {
                     @Override public void onConfigured(CameraCaptureSession s) {
                         try { s.setRepeatingRequest(b.build(), null, camHandler); }
