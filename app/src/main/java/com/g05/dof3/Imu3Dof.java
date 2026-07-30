@@ -32,14 +32,14 @@ public class Imu3Dof {
     // BETA：重力修正增益
     // 不区分动静（去掉自适应倍率，防止正反馈），统一使用温和修正
     // 运动时 accel 偏离 1g 自动跳过，静止时每次修正量小但持续运行
-    private static final float BETA = 3.0f;
+    private static final float BETA = 1.0f;
 
     // ── 陀螺仪偏置 ──
     private float biasX, biasY, biasZ;
 
     // ── 防抖：低通滤波 ──
     private float smoothGx, smoothGy, smoothGz;
-    private static final float FILTER_ALPHA = 0.6f;   // 低延迟
+    private static final float FILTER_ALPHA = 0.2f;   // 适当滤波（~40ms 时间常数）
     private static final float GYRO_DEADBAND = 0.015f; // 死区：低于此值归零
 
     // ── 运行时偏置跟踪（自适应速率） ──
@@ -273,7 +273,8 @@ public class Imu3Dof {
         gyroBiasedLength = (float) Math.sqrt(gxB*gxB + gyB*gyB + gzB*gzB);
 
         // ── 运行时偏置跟踪（自适应速率：静止越久跟踪越快） ──
-        if (gyroBiasedLength < STATIC_GYRO_THRESHOLD) {
+        // 用原始平滑幅值 gyroLength 做静止检测，避免去偏置后的 chicken-and-egg 陷阱
+        if (gyroLength < STATIC_GYRO_THRESHOLD) {
             stationaryCount = Math.min(stationaryCount + 1, STATIONARY_FAST_FRAMES + 10);
 
             // 根据静止时间选择适应速率
@@ -299,12 +300,8 @@ public class Imu3Dof {
             biasAdaptRate = BIAS_ADAPT_RATE_SLOW;
         }
 
-        // ── 陀螺仪积分（Fix C：静止 >3s 时冻结 yaw） ──
-        // 静止确认后跳过整个陀螺仪积分，重力修正仍然运行（维持 roll/pitch）
-        // yaw 在静止期间完全冻结，一旦检测到运动自动恢复积分
-        boolean yawFrozen = stationaryCount > STATIONARY_MED_FRAMES;
-
-        if (gyroBiasedLength > 0.0001f && !yawFrozen) {
+        // ── 陀螺仪积分 ──
+        if (gyroBiasedLength > 0.0001f) {
             float rotAxisX = gxB / gyroBiasedLength;
             float rotAxisY = gyB / gyroBiasedLength;
             float rotAxisZ = gzB / gyroBiasedLength;
@@ -362,17 +359,23 @@ public class Imu3Dof {
         float ey = aNz * vx - aNx * vz;
         float ez = aNx * vy - aNy * vx;
 
+        // 极小误差跳过（防止噪声导致持续抖动）
+        float errMag = (float) Math.sqrt(ex*ex + ey*ey + ez*ez);
+        if (errMag < 0.003f) return;
+
         // 应用修正到四元数：q += 0.5 * β * dt * q * (0, ex, ey, ez)
+        // 重要：强制 dqz = 0，防止加速计水平偏置持续向 yaw 注入漂移
+        // 重力修正只应纠正 roll/pitch（重力方向），不应影响 heading
         float scale = BETA * dt * 0.5f;
         float dqw = (-qx * ex - qy * ey - qz * ez) * scale;
         float dqx = ( qw * ex + qy * ez - qz * ey) * scale;
         float dqy = ( qw * ey - qx * ez + qz * ex) * scale;
-        float dqz = ( qw * ez + qx * ey - qy * ex) * scale;
+        float dqz = 0;  // ← 禁止重力修正影响 yaw
 
         qw += dqw;
         qx += dqx;
         qy += dqy;
-        qz += dqz;
+        // qz 不变
     }
 
     // ── 工具方法 ──
