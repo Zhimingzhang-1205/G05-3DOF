@@ -32,8 +32,8 @@ public class IMUManager {
     // 数据转换（ICM42688P 默认 ±4g accel / ±2000dps gyro）
     // Accel: raw / 8192.0 * 9.80665 (m/s²)  — ±4g
     private static final float ACCEL_SCALE = 9.80665f / 8192.0f;
-    // Gyro: ±1000dps, 32.768 LSB/dps
-    private static final float GYRO_SCALE = 0.01745329252f / 32.768f;
+    // Gyro: ±1000dps, 每360°实转累积12°误差 → 修正 *360/372
+    private static final float GYRO_SCALE = 0.01745329252f / 32.768f * 360f / 372f;
 
     // 批量上报
     private static final int BATCH_SIZE = 1;
