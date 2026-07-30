@@ -458,6 +458,11 @@ public class Imu3Dof {
         calibrationCount = CALIBRATION_SAMPLES; // 标记校准完成
     }
 
+    /** 缓慢修正 yaw 偏置（由视觉 yaw 漂移驱动，imX 轴 = 垂直 = yaw 轴） */
+    public void adjustYawBias(float correction) {
+        biasX += correction * 0.05f;
+    }
+
     // ── FIFO 滤波器（内部类） ──
 
     static class FifoFilter {

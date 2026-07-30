@@ -11,8 +11,13 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.view.KeyEvent;
 import android.widget.Toast;
+import android.hardware.camera2.CameraManager;
+import android.Manifest;
+import android.content.pm.PackageManager;
 
 import androidx.appcompat.app.AppCompatActivity;
+
+import com.g05.dof3.visual.VisualYawTracker;
 
 /**
  * G05-3DOF — 直读 ICM42688P + Monado 风格 3DOF + 六面校准
@@ -26,11 +31,13 @@ public class MainActivity extends AppCompatActivity
         implements IMUManager.IMUListener {
 
     private static final String TAG = "G05-3DOF";
+    private static final int RC_CAMERA = 1001;
 
     private IMUManager imuManager;
     private Imu3Dof imu3Dof;
     private MCUNotifier mcuNotifier;
     private IMUCalibration imuCalibration;
+    private VisualYawTracker visualYaw;
 
     // UI: 主界面
     private PoseCanvasView poseCanvas;
@@ -65,6 +72,11 @@ public class MainActivity extends AppCompatActivity
     private boolean gravityAligned = false;
     private boolean autoForward = false; // 已保存偏置时自动正前方
 
+    // ── 视觉 yaw 修正 ──
+    private float lastImuYaw = 0;
+    private long lastYawCheckMs = 0;
+    private static final long YAW_CHECK_MS = 1000;  // 每秒对比一次
+
     // ── 校准状态 ──
     private boolean inCalibrationMode = false;
     private boolean calibratingFace = false;
@@ -93,6 +105,15 @@ public class MainActivity extends AppCompatActivity
         mcuNotifier.init();
 
         imuCalibration = new IMUCalibration();
+
+        // 视觉 yaw 修正
+        CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+        visualYaw = new VisualYawTracker(cm);
+        visualYaw.setCallback((visYaw, delta) -> {
+            // 收到视觉 yaw 增量时，对比 IMU yaw 漂移
+            if (!isRunning || !gravityAligned) return;
+            // 在 IMU 处理线程中执行修正
+        });
 
         initViews();
 
@@ -317,6 +338,14 @@ public class MainActivity extends AppCompatActivity
 
     // ── 运行模式 ──
 
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] grants) {
+        super.onRequestPermissionsResult(code, perms, grants);
+        if (code == RC_CAMERA && grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) {
+            visualYaw.start();
+        }
+    }
+
     private void toggleIMU() {
         if (inCalibrationMode) return;
         if (isRunning) stopIMU(); else startIMU();
@@ -348,6 +377,13 @@ public class MainActivity extends AppCompatActivity
 
         uiHandler.postDelayed(() -> {
             imuManager.startReading();
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                visualYaw.start();
+            } else {
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, RC_CAMERA);
+            }
+            lastImuYaw = 0;
+            lastYawCheckMs = 0;
             isRunning = true;
             btnToggle.setText("停止");
             btnToggle.setBackgroundTintList(
@@ -362,6 +398,7 @@ public class MainActivity extends AppCompatActivity
 
     private void stopIMU() {
         imuManager.stopReading();
+        visualYaw.stop();
         isRunning = false;
         mcuNotifier.notifyStop();
 
@@ -372,6 +409,14 @@ public class MainActivity extends AppCompatActivity
         tvStatus.setTextColor(0xFF888888);
     }
 
+    /** 归一化角度差到 [-180, 180] */
+    private float normalizeAngle(float deg) {
+        while (deg > 180) deg -= 360;
+        while (deg < -180) deg += 360;
+        return deg;
+    }
+
+    // ── 正前方校准 ──
     private void calibrateForward() {
         if (!isRunning) {
             Toast.makeText(this, "请先启动 IMU", Toast.LENGTH_SHORT).show();
@@ -511,6 +556,37 @@ public class MainActivity extends AppCompatActivity
         debugBiasY = biased[1];
         debugBiasZ = biased[2];
         debugGyroLen = imu3Dof.getGyroBiasedLength();
+
+        // ── 视觉 yaw 修正：每秒对比 IMU yaw vs 视觉 yaw ──
+        long nowMs = System.currentTimeMillis();
+        if (gravityAligned && visualYaw.isRunning() && lastYawCheckMs > 0
+                && nowMs - lastYawCheckMs >= YAW_CHECK_MS) {
+            // 从四元数提取 yaw (绕垂直轴旋转)
+            float imuYaw = (float)Math.toDegrees(Math.atan2(
+                2*(q[0]*q[3] + q[1]*q[2]),
+                1 - 2*(q[2]*q[2] + q[3]*q[3])));
+
+            // 对比两次 IMU yaw 差异 vs 视觉 yaw 增量
+            float imuDelta = normalizeAngle(imuYaw - lastImuYaw);
+            float visDelta = visualYaw.queryYawDelta();
+
+            if (Math.abs(visDelta) > 0.05f) { // 视觉有足够信号
+                float drift = visDelta - imuDelta;
+                // 漂移率校正：缓慢修正偏置（每秒最多修正 20% 的漂移量）
+                if (Math.abs(drift) > 0.3f) {
+                    float correction = drift * 0.1f; // 换算为偏置增量
+                    imu3Dof.adjustYawBias(correction);
+                }
+            }
+
+            lastImuYaw = imuYaw;
+            lastYawCheckMs = nowMs;
+        } else if (lastYawCheckMs == 0) {
+            lastImuYaw = (float)Math.toDegrees(Math.atan2(
+                2*(q[0]*q[3] + q[1]*q[2]),
+                1 - 2*(q[2]*q[2] + q[3]*q[3])));
+            lastYawCheckMs = nowMs;
+        }
 
         updateCalibUIStatus();
     }
