@@ -84,14 +84,14 @@ public class PoseCanvasView extends View {
         axisLabelPaint.setTextSize(28); axisLabelPaint.setFakeBoldText(true);
 
         desktopFill = new Paint(); desktopFill.setAntiAlias(true);
-        desktopFill.setStyle(Paint.Style.FILL); desktopFill.setColor(Color.argb(180, 40, 40, 60));
+        desktopFill.setStyle(Paint.Style.FILL); desktopFill.setColor(Color.TRANSPARENT);
 
         desktopBorder = new Paint(); desktopBorder.setAntiAlias(true);
         desktopBorder.setStyle(Paint.Style.STROKE); desktopBorder.setStrokeWidth(2);
-        desktopBorder.setColor(Color.argb(200, 100, 180, 255));
+        desktopBorder.setColor(Color.WHITE);
 
         desktopText = new Paint(); desktopText.setAntiAlias(true);
-        desktopText.setColor(Color.argb(220, 200, 220, 255));
+        desktopText.setColor(Color.WHITE);
         desktopText.setTextSize(18);
     }
 
@@ -196,7 +196,7 @@ public class PoseCanvasView extends View {
         canvas.drawPath(path, desktopBorder);
         // 网格
         desktopBorder.setStrokeWidth(1);
-        desktopBorder.setColor(Color.argb(80, 150, 200, 255));
+        desktopBorder.setColor(Color.WHITE);
         for (int i = 1; i < 6; i++) {
             float t = (float)i / 6;
             if (isCenter) {
@@ -233,14 +233,14 @@ public class PoseCanvasView extends View {
             }
         }
         desktopBorder.setStrokeWidth(2);
-        desktopBorder.setColor(Color.argb(200, 100, 180, 255));
+        desktopBorder.setColor(Color.WHITE);
         if (isCenter) {
             float[] tp = rotateDesktop(0, 0, TABLE_DEPTH);  // 桌面中心
             float td = tp[2] + 0.5f;
             if (td > 0.1f) {
                 float tx = cx + tp[0] * focal / td;
                 float ty = cy - tp[1] * focal / td;
-                desktopText.setColor(Color.argb(200, 200, 220, 255));
+                desktopText.setColor(Color.WHITE);
                 desktopText.setTextSize(18);
                 desktopText.setTextAlign(Paint.Align.CENTER);
                 canvas.drawText("Coray 3DOF", tx, ty, desktopText);
