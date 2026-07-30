@@ -84,11 +84,11 @@ public class PoseCanvasView extends View {
         axisLabelPaint.setTextSize(28); axisLabelPaint.setFakeBoldText(true);
 
         desktopFill = new Paint(); desktopFill.setAntiAlias(true);
-        desktopFill.setStyle(Paint.Style.FILL); desktopFill.setColor(Color.argb(150, 0, 0, 0));
+        desktopFill.setStyle(Paint.Style.FILL); desktopFill.setColor(Color.argb(180, 40, 40, 60));
 
         desktopBorder = new Paint(); desktopBorder.setAntiAlias(true);
-        desktopBorder.setStyle(Paint.Style.STROKE); desktopBorder.setStrokeWidth(1);
-        desktopBorder.setColor(Color.argb(80, 100, 180, 255));
+        desktopBorder.setStyle(Paint.Style.STROKE); desktopBorder.setStrokeWidth(2);
+        desktopBorder.setColor(Color.argb(200, 100, 180, 255));
 
         desktopText = new Paint(); desktopText.setAntiAlias(true);
         desktopText.setColor(Color.argb(220, 200, 220, 255));
@@ -193,59 +193,60 @@ public class PoseCanvasView extends View {
         for (int i = 1; i < 4; i++) path.lineTo(proj[i][0], proj[i][1]);
         path.close();
         canvas.drawPath(path, desktopFill);
-        // 计算面板屏幕区域的中心
-        float cx_p = 0, cy_p = 0;
-        for (float[] pj : proj) { cx_p += pj[0]; cy_p += pj[1]; }
-        cx_p /= 4; cy_p /= 4;
-        float w_p = (float)Math.hypot(proj[0][0]-proj[3][0], proj[0][1]-proj[3][1]);
-        float h_p = (float)Math.hypot(proj[0][0]-proj[1][0], proj[0][1]-proj[1][1]);
-        float l = proj[0][0], rr = proj[1][0], tt = proj[0][1], bb = proj[3][1];
-        Paint scan = desktopBorder;
-
-        desktopText.setTextAlign(Paint.Align.CENTER);
-
-        if (xOff < 0) { // ── 左侧：导航 ──
-            float radR = Math.min(w_p, h_p) * 0.2f;
-            scan.setStrokeWidth(2); scan.setColor(Color.argb(100, 0, 200, 255));
-            canvas.drawCircle(cx_p, cy_p, radR, scan);
-            scan.setColor(Color.argb(180, 0, 255, 200)); scan.setStrokeWidth(4);
-            canvas.drawLine(cx_p, cy_p, cx_p+radR*0.6f, cy_p-radR*0.3f, scan);
-            float ly = cy_p + radR + 20;
-            desktopText.setColor(Color.argb(220, 200, 220, 255)); desktopText.setTextSize(32);
-            canvas.drawText("G05 高速", cx_p, ly, desktopText);
-            desktopText.setTextSize(24); desktopText.setColor(Color.argb(180, 100, 200, 255));
-            canvas.drawText("▶ 右转 500m", cx_p, ly+32, desktopText);
-            desktopText.setTextSize(20); desktopText.setColor(Color.argb(160, 150, 180, 255));
-            canvas.drawText("剩余 5km · ETA 10min", cx_p, ly+60, desktopText);
-        } else if (isCenter) { // ── 中间：时钟 ──
-            long now = System.currentTimeMillis();
-            int hh = (int)((now/3600000+8)%24), mm = (int)((now/60000)%60), ss = (int)((now/1000)%60);
-            desktopText.setColor(Color.argb(240, 220, 230, 255)); desktopText.setTextSize(120);
-            canvas.drawText(String.format("%02d:%02d", hh, mm), cx_p, cy_p+25, desktopText);
-            desktopText.setTextSize(48); desktopText.setColor(Color.argb(180, 100, 200, 255));
-            canvas.drawText(String.format("%02d", ss), cx_p+175, cy_p-15, desktopText);
-            desktopText.setTextSize(36); desktopText.setColor(Color.argb(150, 150, 180, 255));
-            canvas.drawText("CORAY", cx_p, cy_p+80, desktopText);
-            desktopText.setTextSize(28); desktopText.setColor(Color.argb(160, 180, 200, 255));
-            canvas.drawText("☀ 28° · 📶 · 🔋85%", cx_p, cy_p+115, desktopText);
-        } else { // ── 右侧：媒体 ──
-            float spW = w_p*0.7f, spH = h_p*0.25f;
-            float spX = cx_p-spW/2, spY = cy_p-spH*0.3f;
-            long tic = System.currentTimeMillis()/200;
-            for (int i = 0; i < 12; i++) {
-                float barH = spH*(0.15f+0.85f*((tic+i*7)%11)/10.0f);
-                float bx = spX+spW*i/12+1, bw = Math.max(spW/14-1, 2);
-                scan.setStrokeWidth(2);
-                int br = 80+(int)(barH/spH*120);
-                scan.setColor(Color.argb(br, 80, 200, 255));
-                canvas.drawRect(bx, spY+spH-barH, bx+bw, spY+spH, scan);
+        canvas.drawPath(path, desktopBorder);
+        // 网格
+        desktopBorder.setStrokeWidth(1);
+        desktopBorder.setColor(Color.argb(80, 150, 200, 255));
+        for (int i = 1; i < 6; i++) {
+            float t = (float)i / 6;
+            if (isCenter) {
+                float cx0 = -TABLE_W/2 + t*TABLE_W;
+                float[] pb = rotateDesktop(cx0, yb, TABLE_DEPTH);
+                float[] pt = rotateDesktop(cx0, ye, TABLE_DEPTH);
+                float db = pb[2]+0.5f, dt = pt[2]+0.5f;
+                if (db>0.05f && dt>0.05f)
+                    canvas.drawLine(cx+pb[0]*focal/db, cy-pb[1]*focal/db,
+                                    cx+pt[0]*focal/dt, cy-pt[1]*focal/dt, desktopBorder);
+                float cy0 = yb + t*TABLE_H;
+                float[] pl = rotateDesktop(-TABLE_W/2, cy0, TABLE_DEPTH);
+                float[] pr = rotateDesktop(TABLE_W/2, cy0, TABLE_DEPTH);
+                float dl = pl[2]+0.5f, dr = pr[2]+0.5f;
+                if (dl>0.05f && dr>0.05f)
+                    canvas.drawLine(cx+pl[0]*focal/dl, cy-pl[1]*focal/dl,
+                                    cx+pr[0]*focal/dr, cy-pr[1]*focal/dr, desktopBorder);
+            } else {
+                float sign = xOff < 0 ? -1f : 1f;
+                float loc = t * TABLE_W * sign;
+                float[] pb = rotateDesktop(hingeX + loc*ca, yb, TABLE_DEPTH - loc*sa);
+                float[] pt = rotateDesktop(hingeX + loc*ca, ye, TABLE_DEPTH - loc*sa);
+                float db = pb[2]+0.5f, dt = pt[2]+0.5f;
+                if (db>0.05f && dt>0.05f)
+                    canvas.drawLine(cx+pb[0]*focal/db, cy-pb[1]*focal/db,
+                                    cx+pt[0]*focal/dt, cy-pt[1]*focal/dt, desktopBorder);
+                float ly = yb + t*TABLE_H;
+                float[] pl = rotateDesktop(hingeX, ly, TABLE_DEPTH);
+                float[] pr = rotateDesktop(hingeX + TABLE_W*sign*ca, ly, TABLE_DEPTH - TABLE_W*sign*sa);
+                float dl = pl[2]+0.5f, dr = pr[2]+0.5f;
+                if (dl>0.05f && dr>0.05f)
+                    canvas.drawLine(cx+pl[0]*focal/dl, cy-pl[1]*focal/dl,
+                                    cx+pr[0]*focal/dr, cy-pr[1]*focal/dr, desktopBorder);
             }
-            desktopText.setColor(Color.argb(220, 200, 220, 255)); desktopText.setTextSize(28);
-            canvas.drawText("🎵 星空", cx_p, spY+spH+30, desktopText);
-            desktopText.setTextSize(20); desktopText.setColor(Color.argb(150, 150, 180, 255));
-            canvas.drawText("00:30 / 05:00", cx_p, spY+spH+56, desktopText);
         }
-        desktopText.setTextAlign(Paint.Align.LEFT);
+        desktopBorder.setStrokeWidth(2);
+        desktopBorder.setColor(Color.argb(200, 100, 180, 255));
+        if (isCenter) {
+            float[] tp = rotateDesktop(0, 0, TABLE_DEPTH);  // 桌面中心
+            float td = tp[2] + 0.5f;
+            if (td > 0.1f) {
+                float tx = cx + tp[0] * focal / td;
+                float ty = cy - tp[1] * focal / td;
+                desktopText.setColor(Color.argb(200, 200, 220, 255));
+                desktopText.setTextSize(18);
+                desktopText.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText("Coray 3DOF", tx, ty, desktopText);
+                desktopText.setTextAlign(Paint.Align.LEFT);
+            }
+        }
     }
 
     // ── 用相对四元数旋转世界点 ──
@@ -347,15 +348,16 @@ public class PoseCanvasView extends View {
         String calib = calibrated ? "✓" : "未校准";
         canvas.drawText("状态: " + calib, x, y, textPaint);
         if (calibrated) {
-            float roll  = (float) Math.atan2(
-                2.0f * (rqw * rqx + rqy * rqz),
-                1.0f - 2.0f * (rqx * rqx + rqy * rqy)) * 57.29578f;
-            float pitch = (float) Math.asin(
-                Math.max(-1.0f, Math.min(1.0f, 2.0f * (rqw * rqy - rqz * rqx)))) * 57.29578f;
-            float yaw   = (float) Math.atan2(
-                2.0f * (rqw * rqz + rqx * rqy),
-                1.0f - 2.0f * (rqy * rqy + rqz * rqz)) * 57.29578f;
-            canvas.drawText(String.format("R:%+.0f° P:%+.0f° Y:%+.0f°", yaw, roll, pitch), x, y + 18, textPaint);
+            // 旋转矩阵法提取欧拉角（无 ±90° 奇异点）
+            float r20 = 2.0f * (rqx * rqz - rqw * rqy);
+            float r21 = 2.0f * (rqy * rqz + rqw * rqx);
+            float r22 = 1.0f - 2.0f * (rqx * rqx + rqy * rqy);
+            float r10 = 2.0f * (rqx * rqy + rqw * rqz);
+            float r00 = 1.0f - 2.0f * (rqy * rqy + rqz * rqz);
+            float roll  = (float) Math.atan2(r21, r22) * 57.29578f;
+            float pitch = (float) Math.asin(Math.max(-1.0f, Math.min(1.0f, -r20))) * 57.29578f;
+            float yaw   = (float) Math.atan2(r10, r00) * 57.29578f;
+            canvas.drawText(String.format("R:%+.0f° P:%+.0f° Y:%+.0f°", roll, pitch, yaw), x, y + 18, textPaint);
         }
         textPaint.setTextSize(10);
         textPaint.setColor(0xCCFFFFFF);

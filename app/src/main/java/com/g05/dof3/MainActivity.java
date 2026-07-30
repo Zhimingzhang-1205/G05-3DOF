@@ -185,11 +185,14 @@ public class MainActivity extends AppCompatActivity
                 Toast.makeText(this, "请先启动", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (gyroScaleCalib) {
-                finishGyroScaleCalib();
-            } else {
-                startGyroScaleCalib();
-            }
+            imu3Dof.calibrateGyroBias();
+            float[] b = imu3Dof.getBias();
+            getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
+                .putFloat("gyro_bias_x", b[0])
+                .putFloat("gyro_bias_y", b[1])
+                .putFloat("gyro_bias_z", b[2])
+                .apply();
+            Toast.makeText(this, "静置校准完成 ✓", Toast.LENGTH_SHORT).show();
         });
 
         btnDesktopToggle.setOnClickListener(v -> {
@@ -605,6 +608,11 @@ public class MainActivity extends AppCompatActivity
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             if (btnStaticCalib != null) btnStaticCalib.performClick();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            if (gyroScaleCalib) finishGyroScaleCalib();
+            else startGyroScaleCalib();
             return true;
         }
         return super.onKeyDown(keyCode, event);
