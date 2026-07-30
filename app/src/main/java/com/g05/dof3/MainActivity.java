@@ -70,6 +70,11 @@ public class MainActivity extends AppCompatActivity
     private boolean calibratingFace = false;
     private long baseRealtimeMs;
 
+    // ── Gyro 比例校准 ──
+    private boolean gyroScaleCalib = false;
+    private float gyroCalibIntX, gyroCalibIntY, gyroCalibIntZ;
+    private long gyroCalibLastNs;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -180,14 +185,11 @@ public class MainActivity extends AppCompatActivity
                 Toast.makeText(this, "请先启动", Toast.LENGTH_SHORT).show();
                 return;
             }
-            imu3Dof.calibrateGyroBias();
-            float[] b = imu3Dof.getBias();
-            getSharedPreferences("imu_calibration", MODE_PRIVATE).edit()
-                .putFloat("gyro_bias_x", b[0])
-                .putFloat("gyro_bias_y", b[1])
-                .putFloat("gyro_bias_z", b[2])
-                .apply();
-            Toast.makeText(this, "静置校准完成 ✓", Toast.LENGTH_SHORT).show();
+            if (gyroScaleCalib) {
+                finishGyroScaleCalib();
+            } else {
+                startGyroScaleCalib();
+            }
         });
 
         btnDesktopToggle.setOnClickListener(v -> {
@@ -372,6 +374,36 @@ public class MainActivity extends AppCompatActivity
         tvStatus.setTextColor(0xFF888888);
     }
 
+    // ── Gyro 比例校准 ──
+
+    private void startGyroScaleCalib() {
+        if (!isRunning) { Toast.makeText(this, "请先启动", Toast.LENGTH_SHORT).show(); return; }
+        gyroScaleCalib = true;
+        gyroCalibIntX = gyroCalibIntY = gyroCalibIntZ = 0;
+        gyroCalibLastNs = 0;
+        tvStatus.setText("Gyro校准: 放平 → 点结束 → 转90°");
+        tvStatus.setTextColor(0xFFFFA500);
+        Toast.makeText(this, "转90°后点结束", Toast.LENGTH_SHORT).show();
+    }
+
+    private void finishGyroScaleCalib() {
+        float total = (float) Math.sqrt(gyroCalibIntX*gyroCalibIntX + gyroCalibIntY*gyroCalibIntY + gyroCalibIntZ*gyroCalibIntZ);
+        float expected = (float) (Math.PI / 2.0);
+        if (total > 0.1f) {
+            float corr = expected / total;
+            imuCalibration.setGyroCorrection(corr);
+            imuCalibration.save(this);
+            gyroScaleCalib = false;
+            tvStatus.setText(String.format("Gyro校准 ✓ 修正系数 %.4f", corr));
+            tvStatus.setTextColor(0xFF4CAF50);
+            Toast.makeText(this, String.format("Gyro校准完成: %.1f° → %.1f", Math.toDegrees(total), 90.0), Toast.LENGTH_LONG).show();
+        } else {
+            gyroScaleCalib = false;
+            tvStatus.setText("Gyro校准失败: 未检测到旋转");
+            tvStatus.setTextColor(0xFFF44336);
+        }
+    }
+
     private void calibrateForward() {
         if (!isRunning) {
             Toast.makeText(this, "请先启动 IMU", Toast.LENGTH_SHORT).show();
@@ -485,13 +517,28 @@ public class MainActivity extends AppCompatActivity
             return;
         }
 
+        // ── Gyro 比例校准（在此模式下直接积分，跳过正常处理） ──
+        if (gyroScaleCalib) {
+            long elapsed = System.currentTimeMillis() - baseRealtimeMs;
+            long ns = elapsed * 1_000_000L;
+            if (gyroCalibLastNs > 0) {
+                float dt = (ns - gyroCalibLastNs) / 1_000_000_000.0f;
+                gyroCalibIntX += gyroX * dt;
+                gyroCalibIntY += gyroY * dt;
+                gyroCalibIntZ += gyroZ * dt;
+            }
+            gyroCalibLastNs = ns;
+            return;
+        }
+
         // ── 用校准矩阵旋转到体坐标系 ──
         long elapsedMs = System.currentTimeMillis() - baseRealtimeMs;
         long timestampNs = elapsedMs * 1_000_000L;
 
         float[] bodyAcc = new float[3], bodyGyro = new float[3];
+        float gc = imuCalibration.getGyroCorrection();
         imuCalibration.applyRotationMatrix(cax, cay, caz, bodyAcc);
-        imuCalibration.applyRotationMatrix(gyroX, gyroY, gyroZ, bodyGyro);
+        imuCalibration.applyRotationMatrix(gyroX * gc, gyroY * gc, gyroZ * gc, bodyGyro);
 
         // (-bodyY, bodyZ, -bodyX)
         imu3Dof.update(timestampNs,

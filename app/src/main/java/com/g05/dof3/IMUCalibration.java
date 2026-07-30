@@ -71,6 +71,11 @@ public class IMUCalibration {
     // 直接用矩阵存储（避免四元数转置混淆）
     private float[][] rotMatrix = new float[][]{{1,0,0},{0,1,0},{0,0,1}};
 
+    // ── 结果：Gyro 比例修正（旋转90°实测） ──
+    private float gyroCorrection = 1.0f;
+    private long gyroCalibStartNs;           // 校准开始时间戳
+    private float gyroCalibIntX, gyroCalibIntY, gyroCalibIntZ;  // 累计陀螺仪积分
+
     // ── 结果：体轴在传感器坐标系中的方向（用于调试） ──
     private float bodyXSx, bodyXSy, bodyXSz;
     private float bodyYSx, bodyYSy, bodyYSz;
@@ -340,6 +345,7 @@ public class IMUCalibration {
             .putFloat("rm_00", rotMatrix[0][0]).putFloat("rm_01", rotMatrix[0][1]).putFloat("rm_02", rotMatrix[0][2])
             .putFloat("rm_10", rotMatrix[1][0]).putFloat("rm_11", rotMatrix[1][1]).putFloat("rm_12", rotMatrix[1][2])
             .putFloat("rm_20", rotMatrix[2][0]).putFloat("rm_21", rotMatrix[2][1]).putFloat("rm_22", rotMatrix[2][2])
+            .putFloat("gyro_corr", gyroCorrection)
             .putBoolean("calibrated", hasBiasScale).putBoolean("has_rotation", hasRotation)
             .apply();
         // 同时保存到文件（防止升级丢失）
@@ -363,6 +369,7 @@ public class IMUCalibration {
                     fw.write(String.format("  <float name=\"rm_%d%d\" value=\"%.7f\" />\n", i, j, rotMatrix[i][j]));
             fw.write(String.format("  <boolean name=\"calibrated\" value=\"%s\" />\n", hasBiasScale));
             fw.write(String.format("  <boolean name=\"has_rotation\" value=\"%s\" />\n", hasRotation));
+            fw.write(String.format("  <float name=\"gyro_corr\" value=\"%.6f\" />\n", gyroCorrection));
             fw.write("</map>\n");
             fw.close();
         } catch (Exception e) {
@@ -393,6 +400,8 @@ public class IMUCalibration {
                     rotMatrix[i][j] = parseFloatXml(xml, String.format("rm_%d%d", i, j));
             hasBiasScale = xml.contains("calibrated\" value=\"true");
             hasRotation = xml.contains("has_rotation\" value=\"true");
+            gyroCorrection = parseFloatXml(xml, "gyro_corr");
+            if (gyroCorrection == 0) gyroCorrection = 1.0f;
             Log.d(TAG, "Calibration loaded from file");
         } catch (Exception e) {
             Log.e(TAG, "loadFromFile failed: " + e);
@@ -420,6 +429,8 @@ public class IMUCalibration {
         rotMatrix[1][0] = p.getFloat("rm_10", 0); rotMatrix[1][1] = p.getFloat("rm_11", 1); rotMatrix[1][2] = p.getFloat("rm_12", 0);
         rotMatrix[2][0] = p.getFloat("rm_20", 0); rotMatrix[2][1] = p.getFloat("rm_21", 0); rotMatrix[2][2] = p.getFloat("rm_22", 1);
         hasRotation = p.getBoolean("has_rotation", false);
+        gyroCorrection = p.getFloat("gyro_corr", 1.0f);
+        if (gyroCorrection < 0.5f) gyroCorrection = 1.0f;  // 异常值保护
         return true;
     }
 
@@ -449,4 +460,37 @@ public class IMUCalibration {
         if (hasRotation) s += String.format("\nSensor→Body q=(%.3f,%.3f,%.3f,%.3f)", rotQw, rotQx, rotQy, rotQz);
         return s;
     }
+
+    /** 从 accel scale 的几何平均推算 gyro 灵敏度修正系数（同芯片偏差） */
+    public float getGyroScaleCorrection() {
+        if (!hasBiasScale) return 1.0f;
+        return (float) Math.cbrt(scaleX * scaleY * scaleZ);
+    }
+
+    // ── Gyro 比例校准 ──
+
+    /** 开始采集陀螺仪比例校准（设备放平，点开始后匀速转90° */
+    public void startGyroScaleCalib(long timestampNs) {
+        gyroCalibStartNs = timestampNs;
+        gyroCalibIntX = 0; gyroCalibIntY = 0; gyroCalibIntZ = 0;
+    }
+
+    /** 每帧积分陀螺仪数据（在校准期间调用） */
+    public void addGyroScaleSample(float gx, float gy, float gz, float dtSec) {
+        gyroCalibIntX += gx * dtSec;
+        gyroCalibIntY += gy * dtSec;
+        gyroCalibIntZ += gz * dtSec;
+    }
+
+    /** 结束校准：假设转了90°，计算比例修正 */
+    public void finishGyroScaleCalib() {
+        float totalRad = (float) Math.sqrt(gyroCalibIntX*gyroCalibIntX + gyroCalibIntY*gyroCalibIntY + gyroCalibIntZ*gyroCalibIntZ);
+        float expectedRad = (float) (Math.PI / 2.0);  // 90°
+        if (totalRad > 0.1f) {  // 至少转了~6°
+            gyroCorrection = expectedRad / totalRad;
+        }
+    }
+
+    public float getGyroCorrection() { return gyroCorrection; }
+    public void setGyroCorrection(float c) { gyroCorrection = c; }
 }
