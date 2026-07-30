@@ -227,26 +227,17 @@ public class VisualYawTracker {
             }
         }
 
-        // Homography → 提取旋转 yaw
+        // 平均水平位移 → yaw：摄像头~60°HFOV/360px ≈ 6px/°
         if (goodPrev.size() >= 8) {
-            MatOfPoint2f gpMat = new MatOfPoint2f();
-            MatOfPoint2f gcMat = new MatOfPoint2f();
-            gpMat.fromList(goodPrev);
-            gcMat.fromList(goodCurr);
-
-            Mat H = Calib3d.findHomography(gpMat, gcMat, Calib3d.RANSAC, 3.0);
-            if (H != null && !H.empty() && H.rows() == 3) {
-                // 从 Homography 提取旋转分量
-                // H ≈ K * R * K⁻¹，对于垂直抬头：yaw ≈ atan2(H[0][1], H[0][0])
-                // 简化：yaw = asin(-H[0][1]) (小角度)
-                double yawRad = Math.atan2(H.get(0, 1)[0], H.get(0, 0)[0]);
-                float yawDeg = (float) Math.toDegrees(yawRad);
-
-                // 累计视觉 yaw
-                if (Math.abs(yawDeg) < 5.0f) { // 过滤异常跳变
-                    visualYawDeg += yawDeg;
-                    visualYawDelta += yawDeg;
-                }
+            float sumDx = 0;
+            for (int i = 0; i < goodCurr.size(); i++) {
+                sumDx += (float)(goodCurr.get(i).x - goodPrev.get(i).x);
+            }
+            float avgDx = sumDx / goodCurr.size();
+            float yawDeg = -avgDx / 6.0f;  // 负号：画面左移=头右转=正yaw
+            if (Math.abs(yawDeg) < 5.0f) {
+                visualYawDeg += yawDeg;
+                visualYawDelta += yawDeg;
             }
         }
 

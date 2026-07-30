@@ -44,14 +44,14 @@ public class Imu3Dof {
 
     // ── 运行时偏置跟踪（自适应速率） ──
     private int stationaryCount = 0;
-    private static final float STATIC_GYRO_THRESHOLD = 0.08f;
-    private static final int STATIC_FRAMES_NEEDED = 30;  // ~0.3s @ 100Hz
+    private static final float STATIC_GYRO_THRESHOLD = 0.12f;  // ~6.9°/s
+    private static final int STATIC_FRAMES_NEEDED = 20;         // 0.1s @ 200Hz
     // 偏置适应速率：静止越久，跟踪越快（应对温度漂移）
-    private static final float BIAS_ADAPT_RATE_SLOW = 0.005f;   // 0.3s~3s
-    private static final float BIAS_ADAPT_RATE_MED  = 0.02f;    // 3s~10s
-    private static final float BIAS_ADAPT_RATE_FAST = 0.05f;    // >10s
-    private static final int STATIONARY_MED_FRAMES  = 300;      // ~3s @ 100Hz
-    private static final int STATIONARY_FAST_FRAMES = 1000;     // ~10s @ 100Hz
+    private static final float BIAS_ADAPT_RATE_SLOW = 0.02f;   // 0.1s~0.2s
+    private static final float BIAS_ADAPT_RATE_MED  = 0.08f;   // 0.2s~0.4s
+    private static final float BIAS_ADAPT_RATE_FAST = 0.15f;   // >0.4s
+    private static final int STATIONARY_MED_FRAMES  = 40;       // 0.2s @ 200Hz
+    private static final int STATIONARY_FAST_FRAMES = 80;      // 0.4s @ 200Hz
     private float biasAdaptRate = BIAS_ADAPT_RATE_SLOW;
 
     // ── 自动校准 ──
@@ -460,7 +460,7 @@ public class Imu3Dof {
 
     /** 缓慢修正 yaw 偏置（由视觉 yaw 漂移驱动，imX 轴 = 垂直 = yaw 轴） */
     public void adjustYawBias(float correction) {
-        biasX += correction * 0.05f;
+        biasX -= correction * 0.05f;  // 负反馈：drift>0即IMU转少了→降偏置→gyB增大
     }
 
     // ── FIFO 滤波器（内部类） ──

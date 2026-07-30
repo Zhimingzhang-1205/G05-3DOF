@@ -613,9 +613,11 @@ public class MainActivity extends AppCompatActivity
 
             if (Math.abs(visDelta) > 0.05f) { // 视觉有足够信号
                 float drift = visDelta - imuDelta;
-                // 漂移率校正：缓慢修正偏置（每秒最多修正 20% 的漂移量）
-                if (Math.abs(drift) > 0.3f) {
-                    float correction = drift * 0.1f; // 换算为偏置增量
+                tvVisualInfo.post(() -> tvVisualInfo.setText(
+                    String.format("vis:%.1f° dr:%.1f°", visDelta, drift)));
+                // 漂移率校正（累计误差也能逐渐拉回）
+                if (Math.abs(drift) > 0.15f) {
+                    float correction = drift * 0.3f;
                     imu3Dof.adjustYawBias(correction);
                 }
             }
