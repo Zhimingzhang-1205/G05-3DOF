@@ -227,11 +227,18 @@ public class MainActivity extends AppCompatActivity
                 btnVisual.setBackgroundTintList(
                     android.content.res.ColorStateList.valueOf(0xFF4CAF50));
                 layoutCameraPreview.setVisibility(View.VISIBLE);
+                // 启动摄像头（需要权限）
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    visualYaw.start();
+                } else {
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, RC_CAMERA);
+                }
                 Toast.makeText(this, "视觉纠正已开启", Toast.LENGTH_SHORT).show();
             } else {
                 btnVisual.setBackgroundTintList(
                     android.content.res.ColorStateList.valueOf(0xFF666666));
                 layoutCameraPreview.setVisibility(View.GONE);
+                visualYaw.stop();
                 Toast.makeText(this, "视觉纠正已关闭", Toast.LENGTH_SHORT).show();
             }
         });
@@ -380,7 +387,7 @@ public class MainActivity extends AppCompatActivity
     public void onRequestPermissionsResult(int code, String[] perms, int[] grants) {
         super.onRequestPermissionsResult(code, perms, grants);
         if (code == RC_CAMERA && grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) {
-            visualYaw.start();
+            if (visualEnabled) visualYaw.start();
         }
     }
 
@@ -415,11 +422,7 @@ public class MainActivity extends AppCompatActivity
 
         uiHandler.postDelayed(() -> {
             imuManager.startReading();
-            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                visualYaw.start();
-            } else {
-                requestPermissions(new String[]{Manifest.permission.CAMERA}, RC_CAMERA);
-            }
+            // 摄像头仅在视觉纠正开启时才启动，避免干扰 IMU 时序
             lastImuYaw = 0;
             lastYawCheckMs = 0;
             isRunning = true;
