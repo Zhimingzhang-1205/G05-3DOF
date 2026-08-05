@@ -28,14 +28,14 @@ public class PoseCanvasView extends View {
     // ── 虚拟桌面（世界空间固定，校准后定位） ──
     // 坐标：X=前向, Y=右, Z=上。透视 Z 为深度 + 前向偏移
     // 坐标：X=前向, Y=右, Z=上。透视以 Z 为深度，加前向距离为正
-    // 桌面参数
-    private static final float TABLE_DEPTH = 4.0f;
-    private static final float TABLE_W = 2.688f;
-    private static final float TABLE_H = 1.512f;
+    // 桌面参数（保留 30° 铰链环绕，拉近面板使更大更清晰）
+    private static final float TABLE_DEPTH = 3.0f;
+    private static final float TABLE_W = 2.4f;
+    private static final float TABLE_H = 1.6f;
     private static final float TABLE_DROP = 0.0f;
     private static final float TABLE_GAP = 0.05f; // 从中间面板边线的间距
-    private static final float TABLE_ANGLE = 0.5236f; // 30°
-    // 三个桌面（左/中/右）的 X 偏移
+    private static final float TABLE_ANGLE = 0.5236f; // 30° 铰链
+    // 三个桌面（左/中/右）的 X 偏移（仅方向判断，铰链位置由 W/GAP 决定）
     private static final float[] TABLE_X_OFFSETS = {-TABLE_GAP, 0, TABLE_GAP};
 
     // ── 立方体 ──
@@ -216,17 +216,21 @@ public class PoseCanvasView extends View {
         path.moveTo(proj[0][0], proj[0][1]);
         for (int i = 1; i < 4; i++) path.lineTo(proj[i][0], proj[i][1]);
         path.close();
-        // 右侧面板：纯黑底（模拟终端）
+        // 右侧面板：纯黑底（模拟终端/vibe窗口）
         if (!isCenter && xOff > 0) {
             desktopFill.setColor(0xFF000000);
         } else {
             desktopFill.setColor(Color.TRANSPARENT);
         }
         canvas.drawPath(path, desktopFill);
-        canvas.drawPath(path, desktopBorder);
-        // 网格
-        desktopBorder.setStrokeWidth(1);
-        desktopBorder.setColor(Color.WHITE);
+        // 桌面模式（沉浸）下隐藏白色边框/网格线，保持简洁
+        if (!desktopOnly) {
+            canvas.drawPath(path, desktopBorder);
+        }
+        // 网格（桌面模式隐藏）
+        if (!desktopOnly) {
+            desktopBorder.setStrokeWidth(1);
+            desktopBorder.setColor(Color.WHITE);
         for (int i = 1; i < 6; i++) {
             float t = (float)i / 6;
             if (isCenter) {
@@ -261,6 +265,7 @@ public class PoseCanvasView extends View {
                     canvas.drawLine(cx+pl[0]*focal/dl, cy-pl[1]*focal/dl,
                                     cx+pr[0]*focal/dr, cy-pr[1]*focal/dr, desktopBorder);
             }
+        }
         }
         desktopBorder.setStrokeWidth(2);
         desktopBorder.setColor(Color.WHITE);
@@ -302,23 +307,23 @@ public class PoseCanvasView extends View {
             // Middle: big digital clock + date + todo list
             String time = timeFormat.format(new java.util.Date());
             String date = dateFormat.format(new java.util.Date());
-            drawPanelText(canvas, cx, cy, focal, xOff, true, 0, h*0.30f, time, 52, 0xFFFFFFFF);
-            drawPanelText(canvas, cx, cy, focal, xOff, true, 0, h*0.30f - 0.14f, date, 13, 0xFFAAAAAA);
+            drawPanelText(canvas, cx, cy, focal, xOff, true, 0, h*0.30f, time, 72, 0xFFFFFFFF);
+            drawPanelText(canvas, cx, cy, focal, xOff, true, 0, h*0.30f - 0.15f, date, 16, 0xFFAAAAAA);
             float ty = -h*0.02f;
             for (String item : TODO_ITEMS) {
-                drawPanelText(canvas, cx, cy, focal, xOff, true, -w*0.30f, ty, "\u25A1 " + item, 13, 0xFFCCCCCC);
-                ty += 0.115f;
+                drawPanelText(canvas, cx, cy, focal, xOff, true, -w*0.30f, ty, "\u25A1 " + item, 17, 0xFFCCCCCC);
+                ty += 0.12f;
             }
         } else if (xOff < 0) {
             // Left: navigation arrow, audio player, notifications
             float ty = h*0.30f;
-            drawPanelText(canvas, cx, cy, focal, xOff, false, 0, ty, "\u25B2 " + navInstruction, 16, 0xFF44FF88);
-            ty -= 0.20f;
+            drawPanelText(canvas, cx, cy, focal, xOff, false, 0, ty, "\u25B2 " + navInstruction, 24, 0xFF44FF88);
+            ty -= 0.22f;
             drawPanelText(canvas, cx, cy, focal, xOff, false, 0, ty,
-                    (musicPlaying ? "\u266A " : "\u2205 ") + musicTitle, 12, 0xFF88CCFF);
-            ty -= 0.20f;
+                    (musicPlaying ? "\u266A " : "\u2205 ") + musicTitle, 16, 0xFF88CCFF);
+            ty -= 0.22f;
             drawPanelText(canvas, cx, cy, focal, xOff, false, 0, ty,
-                    "\uD83D\uDD14 " + notificationCount + " notifications", 12, 0xFFFFCC44);
+                    "\uD83D\uDD14 " + notificationCount + " notifications", 16, 0xFFFFCC44);
         } else {
             // Right: vibe coding window (black bg, green mono text)
             float ty = h*0.36f;
@@ -330,13 +335,13 @@ public class PoseCanvasView extends View {
                 else if (line.startsWith("  \u2728")) color = 0xFFFFCC44;  // thinking
                 else if (line.startsWith("  \u2705")) color = 0xFF33FF66;  // generated
                 else if (line.startsWith("  $")) color = 0xFFFFFFFF;       // prompt
-                drawPanelText(canvas, cx, cy, focal, xOff, false, -w*0.34f, ty, line, 11, color);
-                ty -= 0.112f;
+                drawPanelText(canvas, cx, cy, focal, xOff, false, -w*0.34f, ty, line, 14, color);
+                ty -= 0.12f;
             }
             // realtime attitude line
             drawPanelText(canvas, cx, cy, focal, xOff, false, -w*0.34f, ty,
                     String.format("  > yaw %.1f\u00B0 pitch %.1f\u00B0", getYawDeg(), getPitchDeg()),
-                    11, 0xFF55AA88);
+                    14, 0xFF55AA88);
         }
     }
 
