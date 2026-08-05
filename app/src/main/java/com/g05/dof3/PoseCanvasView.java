@@ -61,6 +61,30 @@ public class PoseCanvasView extends View {
     private Paint linePaint, fillPaint, textPaint, axisLabelPaint;
     private Paint desktopFill, desktopBorder, desktopText;
 
+    // ── 桌面内容（左:导航/音频/通知, 中:时间/待办, 右:vibe coding窗口） ──
+    private final java.text.SimpleDateFormat timeFormat =
+            new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US);
+    private final java.text.SimpleDateFormat dateFormat =
+            new java.text.SimpleDateFormat("EEE MMM dd", java.util.Locale.US);
+    private static final String[] TODO_ITEMS = {
+            "Daily standup", "Reply emails", "Pick up package", "Write report"};
+    // 音频/通知状态（占位，后续接真实数据）
+    private boolean musicPlaying = true;
+    private String musicTitle = "Sunny Day - Studio";
+    private int notificationCount = 3;
+    private String navInstruction = "Go straight 300m";
+    // vibe coding 窗口内容（右侧面板）
+    private String[] vibeLines = {
+        "  vibe coding",
+        "  ",
+        "  \u2770 you: add yaw drift fix",
+        "  \u2728 thinking...",
+        "  \u2705 generated: Imu3Dof.java",
+        "     - Monado-style 3DOF fusion",
+        "     - adaptive gyro bias tracking",
+        "  $ flutter build\u2026"
+    };
+
     public interface DirectionLogger {
         void onDirectionData(float gx, float gy, float gz, float pitch, float yaw);
     }
@@ -192,6 +216,12 @@ public class PoseCanvasView extends View {
         path.moveTo(proj[0][0], proj[0][1]);
         for (int i = 1; i < 4; i++) path.lineTo(proj[i][0], proj[i][1]);
         path.close();
+        // 右侧面板：纯黑底（模拟终端）
+        if (!isCenter && xOff > 0) {
+            desktopFill.setColor(0xFF000000);
+        } else {
+            desktopFill.setColor(Color.TRANSPARENT);
+        }
         canvas.drawPath(path, desktopFill);
         canvas.drawPath(path, desktopBorder);
         // 网格
@@ -234,19 +264,90 @@ public class PoseCanvasView extends View {
         }
         desktopBorder.setStrokeWidth(2);
         desktopBorder.setColor(Color.WHITE);
+        // 绘制面板内容（左:导航/音频/通知, 中:时间/待办, 右:模拟终端）
+        drawPanelContent(canvas, cx, cy, focal, xOff, isCenter);
+    }
+
+    // ── 面板局部坐标(lx,ly) → 屏幕坐标；返回 {sx, sy, depth}，不可见返回 null ──
+    private float[] projectPanel(float cx, float cy, float focal, float xOff, boolean isCenter,
+                                 float lx, float ly) {
+        float angle = isCenter ? 0 : (xOff < 0 ? -TABLE_ANGLE : TABLE_ANGLE);
+        float ca = (float)Math.cos(angle), sa = (float)Math.sin(angle);
+        float hingeX = isCenter ? 0 : (xOff < 0 ? -(TABLE_W/2 + TABLE_GAP) : (TABLE_W/2 + TABLE_GAP));
+        float wx, wz;
+        if (isCenter) { wx = lx; wz = TABLE_DEPTH; }
+        else { wx = hingeX + lx*ca; wz = TABLE_DEPTH - lx*sa; }
+        float[] p = rotateDesktop(wx, ly, wz);
+        float d = p[2] + 0.5f;
+        if (d < 0.1f) return null;
+        return new float[]{cx + p[0]*focal/d, cy - p[1]*focal/d, d};
+    }
+
+    // ── 在面板局部坐标位置画一行文字（锚点居中） ──
+    private void drawPanelText(Canvas canvas, float cx, float cy, float focal, float xOff, boolean isCenter,
+                               float lx, float ly, String text, float size, int color) {
+        float[] p = projectPanel(cx, cy, focal, xOff, isCenter, lx, ly);
+        if (p == null || text == null) return;
+        desktopText.setTextSize(size);
+        desktopText.setColor(color);
+        desktopText.setTextAlign(Paint.Align.CENTER);
+        canvas.drawText(text, p[0], p[1], desktopText);
+        desktopText.setTextAlign(Paint.Align.LEFT);
+    }
+
+    // ── 三个面板的内容 ──
+    private void drawPanelContent(Canvas canvas, float cx, float cy, float focal, float xOff, boolean isCenter) {
+        float w = TABLE_W, h = TABLE_H;
         if (isCenter) {
-            float[] tp = rotateDesktop(0, 0, TABLE_DEPTH);  // 桌面中心
-            float td = tp[2] + 0.5f;
-            if (td > 0.1f) {
-                float tx = cx + tp[0] * focal / td;
-                float ty = cy - tp[1] * focal / td;
-                desktopText.setColor(Color.WHITE);
-                desktopText.setTextSize(18);
-                desktopText.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText("Coray 3DOF", tx, ty, desktopText);
-                desktopText.setTextAlign(Paint.Align.LEFT);
+            // Middle: big digital clock + date + todo list
+            String time = timeFormat.format(new java.util.Date());
+            String date = dateFormat.format(new java.util.Date());
+            drawPanelText(canvas, cx, cy, focal, xOff, true, 0, h*0.30f, time, 52, 0xFFFFFFFF);
+            drawPanelText(canvas, cx, cy, focal, xOff, true, 0, h*0.30f - 0.14f, date, 13, 0xFFAAAAAA);
+            float ty = -h*0.02f;
+            for (String item : TODO_ITEMS) {
+                drawPanelText(canvas, cx, cy, focal, xOff, true, -w*0.30f, ty, "\u25A1 " + item, 13, 0xFFCCCCCC);
+                ty += 0.115f;
             }
+        } else if (xOff < 0) {
+            // Left: navigation arrow, audio player, notifications
+            float ty = h*0.30f;
+            drawPanelText(canvas, cx, cy, focal, xOff, false, 0, ty, "\u25B2 " + navInstruction, 16, 0xFF44FF88);
+            ty -= 0.20f;
+            drawPanelText(canvas, cx, cy, focal, xOff, false, 0, ty,
+                    (musicPlaying ? "\u266A " : "\u2205 ") + musicTitle, 12, 0xFF88CCFF);
+            ty -= 0.20f;
+            drawPanelText(canvas, cx, cy, focal, xOff, false, 0, ty,
+                    "\uD83D\uDD14 " + notificationCount + " notifications", 12, 0xFFFFCC44);
+        } else {
+            // Right: vibe coding window (black bg, green mono text)
+            float ty = h*0.36f;
+            for (int i = 0; i < vibeLines.length; i++) {
+                String line = vibeLines[i];
+                int color = 0xFF33FF66;
+                if (i == 0) color = 0xFF00FF88;          // title
+                else if (line.startsWith("  \u2770")) color = 0xFF66CCFF;  // user
+                else if (line.startsWith("  \u2728")) color = 0xFFFFCC44;  // thinking
+                else if (line.startsWith("  \u2705")) color = 0xFF33FF66;  // generated
+                else if (line.startsWith("  $")) color = 0xFFFFFFFF;       // prompt
+                drawPanelText(canvas, cx, cy, focal, xOff, false, -w*0.34f, ty, line, 11, color);
+                ty -= 0.112f;
+            }
+            // realtime attitude line
+            drawPanelText(canvas, cx, cy, focal, xOff, false, -w*0.34f, ty,
+                    String.format("  > yaw %.1f\u00B0 pitch %.1f\u00B0", getYawDeg(), getPitchDeg()),
+                    11, 0xFF55AA88);
         }
+    }
+
+    // 供终端行显示姿态（简化：从相对四元数取欧拉角）
+    private float getYawDeg() {
+        float yaw = (float)Math.atan2(2*(rqw*rqz + rqx*rqy), 1 - 2*(rqy*rqy + rqz*rqz));
+        return (float)Math.toDegrees(yaw);
+    }
+    private float getPitchDeg() {
+        float pitch = (float)Math.asin(Math.max(-1, Math.min(1, 2*(rqw*rqy - rqz*rqx))));
+        return (float)Math.toDegrees(pitch);
     }
 
     // ── 用相对四元数旋转世界点 ──
