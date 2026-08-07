@@ -62,7 +62,6 @@ public class PoseCanvasView extends View {
 
     private Paint linePaint, fillPaint, textPaint, axisLabelPaint;
     private Paint desktopFill, desktopBorder, desktopText;
-    private Paint desktopShadow;
 
     // ── 桌面内容（左:导航/音频/通知, 中:时间/待办, 右:vibe coding窗口） ──
     private final java.text.SimpleDateFormat timeFormat =
@@ -128,10 +127,6 @@ public class PoseCanvasView extends View {
         desktopText = new Paint(); desktopText.setAntiAlias(true);
         desktopText.setColor(Color.WHITE);
         desktopText.setTextSize(18);
-
-        desktopShadow = new Paint(); desktopShadow.setAntiAlias(true);
-        desktopShadow.setStyle(Paint.Style.FILL);
-        desktopShadow.setColor(0x66000000);
     }
 
     public void setDirectionLogger(DirectionLogger l) { this.directionLogger = l; }
@@ -227,36 +222,19 @@ public class PoseCanvasView extends View {
             proj[i][1] = cy - p[1] * focal / Math.max(d, 0.1f);
         }
         if (visible < 3) return;
-        // 桌面模式下先画投影（面板下方偏移阴影，增强悬浮感）
-        if (desktopOnly) {
-            Path shadowPath = new Path();
-            float sh = focal * 0.06f; // 投影偏移量（随焦距缩放）
-            shadowPath.moveTo(proj[0][0] + sh, proj[0][1] + sh);
-            for (int i = 1; i < 4; i++) shadowPath.lineTo(proj[i][0] + sh, proj[i][1] + sh);
-            shadowPath.close();
-            canvas.drawPath(shadowPath, desktopShadow);
-        }
         Path path = new Path();
         path.moveTo(proj[0][0], proj[0][1]);
         for (int i = 1; i < 4; i++) path.lineTo(proj[i][0], proj[i][1]);
         path.close();
-        // 面板填充：桌面模式下半透明深色玻璃底（右侧终端纯黑），非桌面模式透明
-        if (xOff > 0) {
-            // 右侧终端：纯黑底
+        // 右侧面板：纯黑底（模拟终端/vibe窗口）
+        if (!isCenter && xOff > 0) {
             desktopFill.setColor(0xFF000000);
-        } else if (desktopOnly) {
-            // 左/中面板：深色玻璃底，从黑背景中浮出
-            desktopFill.setColor(0x26000000);
         } else {
             desktopFill.setColor(Color.TRANSPARENT);
         }
         canvas.drawPath(path, desktopFill);
-        // 桌面模式（沉浸）下只留一条极细的半透明白边框，保持简洁但可见轮廓
-        if (desktopOnly) {
-            desktopBorder.setStrokeWidth(1);
-            desktopBorder.setColor(0x22FFFFFF);
-            canvas.drawPath(path, desktopBorder);
-        } else {
+        // 桌面模式（沉浸）下隐藏白色边框/网格线，保持简洁
+        if (!desktopOnly) {
             canvas.drawPath(path, desktopBorder);
         }
         // 网格（桌面模式隐藏）
