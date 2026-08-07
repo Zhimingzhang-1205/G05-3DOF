@@ -66,7 +66,7 @@ public class PoseCanvasView extends View {
     // ── 离屏面板渲染（内容贴在面板平面上，随面板透视）──
     private static final int PANEL_BMP_W = 768;   // 面板位图逻辑分辨率（2.4×1.6 世界单位 × 320px/单位）
     private static final int PANEL_BMP_H = 512;
-    private static final int BMP_SCALE = 2;        // 离屏 2x 超采样，贴图缩放后大幅减少锯齿
+    private static final float BMP_SCALE = 1f;     // 离屏 1x（性能优先，FA 矢量字体抗锯齿）
     private final Bitmap[] panelBitmaps = new Bitmap[3];
     private final Canvas[] panelCanvases = new Canvas[3];
     private final Matrix panelMatrix = new Matrix();
@@ -177,7 +177,7 @@ public class PoseCanvasView extends View {
         for (int i = 0; i < 3; i++) {
             if (panelBitmaps[i] == null || panelBitmaps[i].isRecycled()) {
                 panelBitmaps[i] = Bitmap.createBitmap(
-                        PANEL_BMP_W * BMP_SCALE, PANEL_BMP_H * BMP_SCALE, Bitmap.Config.ARGB_8888);
+                        (int)(PANEL_BMP_W * BMP_SCALE), (int)(PANEL_BMP_H * BMP_SCALE), Bitmap.Config.ARGB_8888);
                 panelCanvases[i] = new Canvas(panelBitmaps[i]);
                 // 绘制时按 2x 缩放：逻辑坐标 768x512 → 实际 1536x1024
                 panelCanvases[i].scale(BMP_SCALE, BMP_SCALE);
@@ -233,12 +233,8 @@ public class PoseCanvasView extends View {
 
         if (calibrationGuide) {
             drawCalibrationGuide(canvas, cx, cy);
-        } else if (desktopOnly) {
-            drawDesktop(canvas, cx, cy, size);
         } else {
             drawDesktop(canvas, cx, cy, size);
-            drawCube(canvas, cx, cy, size);
-            drawInfoText(canvas);
         }
     }
 
@@ -278,79 +274,20 @@ public class PoseCanvasView extends View {
             proj[i][1] = cy - p[1] * focal / Math.max(d, 0.1f);
         }
         if (visible < 3) return;
-        Path path = new Path();
-        path.moveTo(proj[0][0], proj[0][1]);
-        for (int i = 1; i < 4; i++) path.lineTo(proj[i][0], proj[i][1]);
-        path.close();
-        // 右侧面板：纯黑底（模拟终端/vibe窗口）
-        if (!isCenter && xOff > 0) {
-            desktopFill.setColor(0xFF000000);
-        } else {
-            desktopFill.setColor(Color.TRANSPARENT);
-        }
-        canvas.drawPath(path, desktopFill);
-        // 桌面模式（沉浸）下隐藏白色边框/网格线，保持简洁
-        if (!desktopOnly) {
-            canvas.drawPath(path, desktopBorder);
-        }
-        // 网格（桌面模式隐藏）
-        if (!desktopOnly) {
-            desktopBorder.setStrokeWidth(1);
-            desktopBorder.setColor(Color.WHITE);
-        for (int i = 1; i < 6; i++) {
-            float t = (float)i / 6;
-            if (isCenter) {
-                float cx0 = -TABLE_W/2 + t*TABLE_W;
-                float[] pb = rotateDesktop(cx0, yb, TABLE_DEPTH, rotOut);
-                float[] pt = rotateDesktop(cx0, ye, TABLE_DEPTH, projTmp);
-                float db = pb[2]+0.5f, dt = pt[2]+0.5f;
-                if (db>0.05f && dt>0.05f)
-                    canvas.drawLine(cx+pb[0]*focal/db, cy-pb[1]*focal/db,
-                                    cx+pt[0]*focal/dt, cy-pt[1]*focal/dt, desktopBorder);
-                float cy0 = yb + t*TABLE_H;
-                float[] pl = rotateDesktop(-TABLE_W/2, cy0, TABLE_DEPTH, rotOut);
-                float[] pr = rotateDesktop(TABLE_W/2, cy0, TABLE_DEPTH, projTmp);
-                float dl = pl[2]+0.5f, dr = pr[2]+0.5f;
-                if (dl>0.05f && dr>0.05f)
-                    canvas.drawLine(cx+pl[0]*focal/dl, cy-pl[1]*focal/dl,
-                                    cx+pr[0]*focal/dr, cy-pr[1]*focal/dr, desktopBorder);
-            } else {
-                float sign = xOff < 0 ? -1f : 1f;
-                float loc = t * TABLE_W * sign;
-                float[] pb = rotateDesktop(hingeX + loc*ca, yb, TABLE_DEPTH - loc*sa, rotOut);
-                float[] pt = rotateDesktop(hingeX + loc*ca, ye, TABLE_DEPTH - loc*sa, projTmp);
-                float db = pb[2]+0.5f, dt = pt[2]+0.5f;
-                if (db>0.05f && dt>0.05f)
-                    canvas.drawLine(cx+pb[0]*focal/db, cy-pb[1]*focal/db,
-                                    cx+pt[0]*focal/dt, cy-pt[1]*focal/dt, desktopBorder);
-                float ly = yb + t*TABLE_H;
-                float[] pl = rotateDesktop(hingeX, ly, TABLE_DEPTH, rotOut);
-                float[] pr = rotateDesktop(hingeX + TABLE_W*sign*ca, ly, TABLE_DEPTH - TABLE_W*sign*sa, projTmp);
-                float dl = pl[2]+0.5f, dr = pr[2]+0.5f;
-                if (dl>0.05f && dr>0.05f)
-                    canvas.drawLine(cx+pl[0]*focal/dl, cy-pl[1]*focal/dl,
-                                    cx+pr[0]*focal/dr, cy-pr[1]*focal/dr, desktopBorder);
-            }
-        }
-        }
-        desktopBorder.setStrokeWidth(2);
-        desktopBorder.setColor(Color.WHITE);
         // ── 面板内容：离屏渲染 → 按面板四角透视贴图 ──
+        // 注：边框/网格线已移入离屏 bitmap（静态内容不每帧投影），此处只做 4 角投影 + 贴图
         drawPanelContentToBitmap(xOff, isCenter);
         int bmpIdx = isCenter ? 1 : (xOff < 0 ? 0 : 2);
         Bitmap bmp = panelBitmaps[bmpIdx];
-        if (bmp != null && !bmp.isRecycled() && visible >= 3) {
+        if (bmp != null && !bmp.isRecycled()) {
             // bitmap 四角 → 面板投影四角（动态映射：按局部坐标计算，侧屏不镜像）
-            // 面板局部坐标范围: lx ∈ [-TABLE_W/2, TABLE_W/2] 或侧屏 [0, ±TABLE_W], ly ∈ [-TABLE_H/2, TABLE_H/2]
-            // bitmap: u ∈ [0, W] 对应 lx 从小到大, v ∈ [0, H] 对应 ly 从大到小（顶部）
             float lxMin = cornerLx[0], lxMax = cornerLx[0];
             for (int i = 1; i < 4; i++) {
                 if (cornerLx[i] < lxMin) lxMin = cornerLx[i];
                 if (cornerLx[i] > lxMax) lxMax = cornerLx[i];
             }
-            float lyMax = -TABLE_H/2; // yb = -0.8
-            float lyMin = -TABLE_H/2;
-            for (int i = 0; i < 4; i++) {
+            float lyMax = cornerLy[0], lyMin = cornerLy[0];
+            for (int i = 1; i < 4; i++) {
                 if (cornerLy[i] < lyMin) lyMin = cornerLy[i];
                 if (cornerLy[i] > lyMax) lyMax = cornerLy[i];
             }
