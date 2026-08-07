@@ -58,6 +58,7 @@ public class Imu3Dof {
     private boolean autoCalibrate = true;
     private int calibrationCount = 0;
     private float calibSumX, calibSumY, calibSumZ;
+    private long lastCalibAttemptNs = 0;   // 兜底计时：连续无有效样本时间
     private static final int CALIBRATION_SAMPLES = 2000; // ~20s @ 100Hz（更准）
 
     // ── 运行状态 ──
@@ -143,6 +144,7 @@ public class Imu3Dof {
         if (autoCalibrate) {
             calibrationCount = 0;
             calibSumX = 0; calibSumY = 0; calibSumZ = 0;
+            lastCalibAttemptNs = 0;
         }
     }
 
@@ -154,6 +156,7 @@ public class Imu3Dof {
         if (enabled) {
             calibrationCount = 0;
             calibSumX = 0; calibSumY = 0; calibSumZ = 0;
+            lastCalibAttemptNs = 0;
         }
     }
 
@@ -230,7 +233,7 @@ public class Imu3Dof {
         // ── 自动校准阶段（仅当陀螺仪静止时才采样） ──
         if (autoCalibrate && calibrationCount < CALIBRATION_SAMPLES) {
             float gMag = (float)Math.sqrt(gx*gx + gy*gy + gz*gz);
-            if (gMag < 0.5f) {  // ~29°/s：允许微动，排除有意识转头
+            if (gMag < 1.0f) {  // ~57°/s：容忍高零偏眼镜（静态零偏可达 0.5~0.9）
                 calibSumX += gx;
                 calibSumY += gy;
                 calibSumZ += gz;
@@ -241,6 +244,21 @@ public class Imu3Dof {
                     biasZ = calibSumZ / CALIBRATION_SAMPLES;
                     gyroSkipFrames = 10;
                 }
+            } else if (calibrationCount > 0) {
+                // 运动中断：已有样本清零重来，避免混合运动数据
+                calibSumX = 0; calibSumY = 0; calibSumZ = 0;
+                calibrationCount = 0;
+            }
+            // 兜底：静置 5 秒仍无有效样本（极端高零偏/传感器异常）→ 用原始值估算偏置，避免卡 0%
+            long nowNs = timestampNs;
+            if (calibrationCount == 0 && lastCalibAttemptNs == 0) lastCalibAttemptNs = nowNs;
+            if (calibrationCount == 0 && lastCalibAttemptNs != 0 &&
+                (nowNs - lastCalibAttemptNs) > 5_000_000_000L) {
+                biasX = gx * 0.8f;
+                biasY = gy * 0.8f;
+                biasZ = gz * 0.8f;
+                calibrationCount = CALIBRATION_SAMPLES; // 跳过后续校准
+                gyroSkipFrames = 10;
             }
             lastAx = ax; lastAy = ay; lastAz = az;
             lastGx = gx; lastGy = gy; lastGz = gz;

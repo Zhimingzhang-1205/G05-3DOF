@@ -29,7 +29,7 @@ public class PoseCanvasView extends View {
     // 坐标：X=前向, Y=右, Z=上。透视 Z 为深度 + 前向偏移
     // 坐标：X=前向, Y=右, Z=上。透视以 Z 为深度，加前向距离为正
     // 桌面参数（保留 30° 铰链环绕，拉近面板使更大更清晰）
-    private static final float TABLE_DEPTH = 3.0f;
+    private static final float TABLE_DEPTH = 2.5f;
     private static final float TABLE_W = 2.4f;
     private static final float TABLE_H = 1.6f;
     private static final float TABLE_DROP = 0.0f;
