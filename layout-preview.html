@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>G05-3DOF 三屏布局预览（精确投影 + HUD）</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #111;
+    display: flex; flex-direction: column; align-items: center;
+    font-family: -apple-system, "PingFang SC", sans-serif;
+    min-height: 100vh;
+    user-select: none;
+  }
+  .toolbar {
+    color: #aaa; font-size: 13px; padding: 10px;
+    display: flex; gap: 20px; align-items: center; flex-wrap: wrap; justify-content: center;
+  }
+  .toolbar b { color: #4CAF50; }
+  .viewport {
+    width: 640px; height: 480px;
+    background: #000;
+    position: relative;
+    border: 1px solid #333;
+    border-radius: 8px;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  .hint { color: #666; font-size: 12px; padding: 8px; text-align: center; }
+  .hint b { color: #999; }
+  #info {
+    position: absolute; top: 6px; left: 8px;
+    color: #FFCC44; font-size: 11px; font-family: monospace;
+    background: rgba(0,0,0,0.6); padding: 2px 6px; border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <span><b>G05-3DOF</b> 三屏布局预览 · 科幻 HUD</span>
+  <span>屏幕 <b>640×480</b> · 面板 768×512 离屏 · 铰链 ±30° · 内容贴面板平面</span>
+</div>
+
+<div class="viewport">
+  <canvas id="cv" width="640" height="480"></canvas>
+  <div id="info">yaw 0.0° pitch 0.0°</div>
+</div>
+
+<div class="hint">
+  鼠标拖拽旋转视角（模拟转头）· 滚轮缩放 · <b>R</b> 重置 · <b>1/2/3</b> 看向左/中/右屏 · 内容随面板透视变形（贴平面）
+</div>
+
+<script>
+// ── 与 PoseCanvasView.java 完全一致的常量 ──
+const TABLE_DEPTH = 3.0, TABLE_W = 2.4, TABLE_H = 1.6, TABLE_DROP = 0.0, TABLE_GAP = 0.05;
+const TABLE_ANGLE = 0.5236;
+const FOCAL = 1120.0;
+const X_OFFSETS = [-TABLE_GAP, 0, TABLE_GAP];
+const SCREEN_W = 640, SCREEN_H = 480;
+const CX = SCREEN_W/2, CY = SCREEN_H/2;
+const focal = FOCAL * (Math.min(SCREEN_W, SCREEN_H) / 600.0);  // 896
+const BMP_W = 768, BMP_H = 512;   // 离屏面板分辨率（同 Java）
+
+let yaw = 0, pitch = 0, zoom = 1;
+let dragging = false, lastX = 0, lastY = 0, rotAnim = null;
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const infoEl = document.getElementById('info');
+// 离屏面板
+const panels = [
+  { c: document.createElement('canvas'), name: 'LEFT' },
+  { c: document.createElement('canvas'), name: 'CENTER' },
+  { c: document.createElement('canvas'), name: 'RIGHT' }
+];
+panels.forEach(p => { p.c.width = BMP_W; p.c.height = BMP_H; });
+
+// ── 四元数旋转（复刻 rotateQuat）──
+function rotQuat(wx, wy, wz, qw, qx, qy, qz) {
+  const px = qw*wx + qy*wz - qz*wy;
+  const py = qw*wy - qx*wz + qz*wx;
+  const pz = qw*wz + qx*wy - qy*wx;
+  const pw = -qx*wx - qy*wy - qz*wz;
+  return [
+    pw*-qx + px*qw + py*-qz - pz*-qy,
+    pw*-qy - px*-qz + py*qw + pz*-qx,
+    pw*-qz + px*-qy - py*-qx + pz*qw
+  ];
+}
+function viewRotateY(deg) { const a = deg*Math.PI/180; return [Math.cos(a/2), 0, Math.sin(a/2), 0]; }
+function viewRotateX(deg) { const a = deg*Math.PI/180; return [Math.cos(a/2), Math.sin(a/2), 0, 0]; }
+function mulQ(a, b) {
+  return [
+    a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],
+    a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],
+    a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],
+    a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]
+  ];
+}
+function rotateDesktop(wx, wy, wz) {
+  const q = mulQ(viewRotateY(yaw), viewRotateX(pitch));
+  return rotQuat(wx, wy, wz, q[0], -q[1], -q[2], -q[3]);
+}
+function proj(wx, wy, wz) {
+  const p = rotateDesktop(wx, wy, wz);
+  const d = p[2] + 0.5;
+  if (d < 0.1) return null;
+  return [CX + p[0]*focal/d, CY - p[1]*focal/d, d];
+}
+function panelCorners(xOff, isCenter) {
+  const angle = isCenter ? 0 : (xOff < 0 ? -TABLE_ANGLE : TABLE_ANGLE);
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const yb = -TABLE_DROP - TABLE_H/2, ye = -TABLE_DROP + TABLE_H/2;
+  const hingeX = isCenter ? 0 : (xOff < 0 ? -(TABLE_W/2+TABLE_GAP) : (TABLE_W/2+TABLE_GAP));
+  const pts = [];
+  for (let i = 0; i < 4; i++) {
+    const ly = (i===0||i===3) ? yb : ye;
+    let lx, wx, wz;
+    if (isCenter) { lx = (i<2?-TABLE_W/2:TABLE_W/2); wx=lx; wz=TABLE_DEPTH; }
+    else { lx = (i<2?0:TABLE_W)*(xOff<0?-1:1); wx=hingeX+lx*ca; wz=TABLE_DEPTH-lx*sa; }
+    pts.push({lx, ly});
+  }
+  return pts;
+}
+
+// ── 扁平线性图标库（Feather/Lucide 风格，24x24 视口）──
+const ICONS = {
+  sun: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42',
+  bell: 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9zM13.73 21a2 2 0 0 1-3.46 0',
+  battery: 'M1 8h16v8H1zM17 10h4v4h-4',
+  music: 'M9 18V5l12-2v13M6 18a3 3 0 1 0 6 0 3 3 0 0 0-6 0zM18 16a3 3 0 1 0 6 0 3 3 0 0 0-6 0z',
+  nav: 'M3 11l19-9-9 19-2-8-8-2z',
+  phone: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z',
+  msg: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z',
+  cpu: 'M4 4h16v16H4zM9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3',
+  terminal: 'M4 17l6-6-6-6M12 19h8',
+  calendar: 'M3 4h18v18H3zM16 2v4M8 2v4M3 10h18',
+  mail: 'M2 4h20v16H2zM22 6l-10 7L2 6',
+  file: 'M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM13 2v7h7',
+  check: 'M20 6L9 17l-5-5',
+  play: 'M5 3l14 9-14 9z',
+  skipback: 'M19 20L9 12l10-8zM5 19V5',
+  skipfwd: 'M5 4l10 8-10 8zM19 20V4',
+  pin: 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0zM12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  zap: 'M13 2L3 14h9l-1 8 10-12h-9l1-8z',
+  compass: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM16.24 7.76l-2.12 6.36-6.36 2.12 2.12-6.36z',
+  wifi: 'M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01',
+  heart: 'M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z',
+  cloud: 'M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z',
+  github: 'M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.89 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.58 9.58 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85V21c0 .27.18.58.69.48A10 10 0 0 0 12 2z'
+};
+
+// 绘制扁平图标（描边风格，Feather 同款）
+function drawIcon(g, name, cx, cy, size, color, weight) {
+  const path = ICONS[name];
+  if (!path) return;
+  g.save();
+  g.translate(cx - size/2, cy - size/2);
+  g.scale(size/24, size/24);
+  g.strokeStyle = color;
+  g.lineWidth = (weight || 2);
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.fillStyle = 'transparent';
+  const p = new Path2D(path);
+  g.stroke(p);
+  g.restore();
+}
+
+// ── 离屏绘制扁平风格面板（无边框无背景） ──
+function clearPanel(g) { g.clearRect(0, 0, BMP_W, BMP_H); }
+
+function glowText(g, text, x, y, size, color, glow, align) {
+  g.save();
+  g.font = `300 ${size}px sans-serif`;
+  g.textAlign = align || 'center';
+  g.shadowColor = glow || 'transparent';
+  g.shadowBlur = glow ? 18 : 0;
+  g.fillStyle = color;
+  g.fillText(text, x, y);
+  g.restore();
+}
+
+function renderCenter(g) {
+  clearPanel(g);
+  // ── 中间屏：状态总览（无边框无背景，内容直接浮在空间中）──
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2,'0');
+  const mm = String(now.getMinutes()).padStart(2,'0');
+  // 大时钟（主视觉）
+  glowText(g, hh+':'+mm, BMP_W/2, 160, 110, '#FFFFFF', 'transparent', 'center');
+  // 日期（次级）
+  const days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const date = (days[now.getDay()]+' '+months[now.getMonth()]+' '+String(now.getDate()).padStart(2,'0')).toUpperCase();
+  g.fillStyle = 'rgba(255,255,255,0.55)'; g.font = '300 18px sans-serif'; g.textAlign = 'center';
+  g.fillText(date, BMP_W/2, 192);
+
+  // 天气（带图标）
+  drawIcon(g, 'sun', BMP_W/2-70, 252, 26, '#FFD54F', 2);
+  g.fillStyle = '#FFFFFF'; g.font = '300 24px sans-serif'; g.textAlign = 'left';
+  g.fillText('26°C', BMP_W/2-48, 259);
+  g.fillStyle = 'rgba(255,255,255,0.5)'; g.font = '300 16px sans-serif';
+  g.fillText('Clear · Sunny', BMP_W/2+24, 259);
+
+  // 分隔细线
+  g.strokeStyle = 'rgba(255,255,255,0.15)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(BMP_W/2-120, 288); g.lineTo(BMP_W/2+120, 288); g.stroke();
+
+  // 待办标题
+  g.fillStyle = 'rgba(255,255,255,0.35)'; g.font = '500 13px sans-serif'; g.textAlign = 'left';
+  g.fillText('TODAY', 170, 314);
+  // 待办列表（勾选图标 + 文字）
+  const todos = ['Daily standup','Reply emails','Pick up package','Write report'];
+  let ty = 346;
+  for (let i = 0; i < todos.length; i++) {
+    const done = i < 1;  // 第一项已完成
+    if (done) {
+      drawIcon(g, 'check', 186, ty-7, 18, '#4FC3F7', 2.5);
+      g.fillStyle = 'rgba(255,255,255,0.35)';
+    } else {
+      g.strokeStyle = 'rgba(255,255,255,0.4)'; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(186, ty-7, 9, 0, Math.PI*2); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,0.85)';
+    }
+    g.font = '300 19px sans-serif';
+    g.fillText(todos[i], 208, ty);
+    ty += 32;
+  }
+
+  // 底部状态行（图标 + 文本）
+  drawIcon(g, 'wifi', 150, 482, 20, 'rgba(79,195,247,0.9)', 2);
+  g.fillStyle = 'rgba(255,255,255,0.6)'; g.font = '300 15px sans-serif'; g.textAlign = 'left';
+  g.fillText('Connected', 178, 487);
+  drawIcon(g, 'bell', 330, 482, 20, 'rgba(255,204,68,0.9)', 2);
+  g.fillText('3', 358, 487);
+  drawIcon(g, 'battery', 470, 482, 22, 'rgba(255,255,255,0.6)', 2);
+  g.fillText('82%', 500, 487);
+}
+
+function renderLeft(g) {
+  clearPanel(g);
+  // ── 左屏：导航/媒体/通讯 ──
+  // 导航（主视觉，绿色）
+  drawIcon(g, 'nav', BMP_W/2, 100, 44, '#00E676', 2);
+  g.fillStyle = '#FFFFFF'; g.font = '300 30px sans-serif'; g.textAlign = 'center';
+  g.fillText('Go straight', BMP_W/2, 170);
+  g.fillStyle = 'rgba(255,255,255,0.6)'; g.font = '300 20px sans-serif';
+  g.fillText('300m · take exit 2', BMP_W/2, 200);
+  // 距离徽章
+  g.fillStyle = 'rgba(0,230,118,0.15)';
+  g.beginPath();
+  if (g.roundRect) g.roundRect(BMP_W/2-80, 220, 160, 30, 15); else g.rect(BMP_W/2-80, 220, 160, 30);
+  g.fill();
+  g.fillStyle = '#00E676'; g.font = '500 16px sans-serif';
+  g.fillText('ETA 5 min', BMP_W/2, 241);
+
+  // 分隔
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(120, 280); g.lineTo(BMP_W-120, 280); g.stroke();
+
+  // 音乐（蓝）
+  drawIcon(g, 'music', 120, 330, 22, '#88CCFF', 2);
+  g.fillStyle = '#FFFFFF'; g.font = '300 20px sans-serif'; g.textAlign = 'left';
+  g.fillText('Sunny Day', 156, 336);
+  g.fillStyle = 'rgba(255,255,255,0.5)'; g.font = '300 14px sans-serif';
+  g.fillText('The Studio · 2:41 / 4:20', 156, 358);
+  // 进度条
+  g.strokeStyle = 'rgba(255,255,255,0.15)'; g.lineWidth = 3; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(120, 382); g.lineTo(BMP_W-120, 382); g.stroke();
+  g.strokeStyle = '#88CCFF';
+  g.beginPath(); g.moveTo(120, 382); g.lineTo(120+(BMP_W-240)*0.62, 382); g.stroke();
+  // 播放控制（三个图标）
+  drawIcon(g, 'skipback', BMP_W/2-70, 415, 20, 'rgba(255,255,255,0.7)', 2);
+  drawIcon(g, 'play', BMP_W/2, 415, 24, '#88CCFF', 2);
+  drawIcon(g, 'skipfwd', BMP_W/2+70, 415, 20, 'rgba(255,255,255,0.7)', 2);
+
+  // 分隔
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(120, 445); g.lineTo(BMP_W-120, 445); g.stroke();
+
+  // 通讯（消息 + 电话）
+  drawIcon(g, 'msg', 120, 478, 20, '#FFCC44', 2);
+  g.fillStyle = 'rgba(255,255,255,0.8)'; g.font = '300 17px sans-serif'; g.textAlign = 'left';
+  g.fillText('3 unread messages', 152, 483);
+  drawIcon(g, 'phone', BMP_W/2+10, 478, 20, 'rgba(255,255,255,0.55)', 2);
+  g.fillStyle = 'rgba(255,255,255,0.55)';
+  g.fillText('1 missed call', BMP_W/2+42, 483);
+}
+
+function renderRight(g) {
+  clearPanel(g);
+  // ── 右屏：AI 工作台 ──
+  // 标题（芯片图标 + 文字）
+  drawIcon(g, 'cpu', 110, 48, 24, '#B388FF', 2);
+  g.fillStyle = '#B388FF'; g.font = '600 18px sans-serif'; g.textAlign = 'left';
+  g.letterSpacing = '2px';
+  g.fillText('AI WORKSPACE', 146, 54);
+  g.letterSpacing = '0px';
+
+  // 对话区
+  // 用户消息（蓝，右侧）
+  drawIcon(g, 'zap', BMP_W-100, 118, 20, '#80D8FF', 2);
+  g.fillStyle = 'rgba(255,255,255,0.85)'; g.font = '300 16px sans-serif'; g.textAlign = 'right';
+  g.fillText('fix the yaw drift', BMP_W-140, 123);
+  // AI 回复（绿，左侧）
+  drawIcon(g, 'cpu', 110, 152, 18, '#00E5A0', 2);
+  g.fillStyle = '#00E5A0'; g.font = '300 15px sans-serif'; g.textAlign = 'left';
+  g.fillText('Optimized Imu3Dof.java', 140, 157);
+  g.fillStyle = 'rgba(255,255,255,0.6)';
+  g.fillText('  · Monado fusion tuned', 140, 180);
+  g.fillText('  · bias tracking adapted', 140, 201);
+  // 用户消息2
+  drawIcon(g, 'zap', BMP_W-100, 240, 20, '#80D8FF', 2);
+  g.fillStyle = 'rgba(255,255,255,0.85)'; g.textAlign = 'right';
+  g.fillText('build & deploy', BMP_W-140, 245);
+  // AI 回复2
+  drawIcon(g, 'check', 110, 270, 18, '#69F0AE', 2.5);
+  g.fillStyle = '#69F0AE'; g.textAlign = 'left';
+  g.fillText('Build successful · APK 34MB', 140, 275);
+
+  // 分隔
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(90, 310); g.lineTo(BMP_W-90, 310); g.stroke();
+
+  // 终端行
+  g.fillStyle = '#FFFFFF'; g.font = '300 16px monospace'; g.textAlign = 'left';
+  g.fillText('$ flutter run', 100, 345);
+  g.fillStyle = 'rgba(255,255,255,0.4)';
+  g.fillText('▍', 100 + g.measureText('$ flutter run').width + 6, 345);
+
+  // 底部快捷应用（4个扁平图标）
+  g.fillStyle = 'rgba(255,255,255,0.35)'; g.font = '500 12px sans-serif'; g.textAlign = 'center';
+  const apps = [['file','DOCS'],['calendar','CAL'],['mail','MAIL'],['github','GIT']];
+  let ax = 110;
+  for (const [ic, label] of apps) {
+    drawIcon(g, ic, ax, 400, 26, 'rgba(255,255,255,0.75)', 1.8);
+    g.fillText(label, ax, 428);
+    ax += 160;
+  }
+  // 底部状态
+  drawIcon(g, 'heart', 110, 470, 18, 'rgba(255,255,255,0.4)', 2);
+  g.fillStyle = 'rgba(255,255,255,0.4)'; g.font = '300 14px sans-serif'; g.textAlign = 'left';
+  g.fillText('All systems nominal', 138, 474);
+}
+
+// 重绘离屏面板（内容每秒/姿态更新）
+let lastBmpRender = 0;
+function renderPanels() {
+  const now = Date.now();
+  if (now - lastBmpRender < 250) return;   // 内容 4fps 足够（贴图透视每帧做）
+  lastBmpRender = now;
+  const g0 = panels[0].c.getContext('2d'); renderLeft(g0);
+  const g1 = panels[1].c.getContext('2d'); renderCenter(g1);
+  const g2 = panels[2].c.getContext('2d'); renderRight(g2);
+}
+
+// 投影四边形 → 主 canvas（动态贴图映射：按局部坐标，侧屏不镜像）
+function drawPanelQuad(g, bmp, pts) {
+  // pts[i] = { lx, ly, s:[sx,sy] }，顺序与 Java proj 一致
+  let lxMin = pts[0].lx, lxMax = pts[0].lx;
+  let lyMin = pts[0].ly, lyMax = pts[0].ly;
+  for (const p of pts) {
+    if (p.lx < lxMin) lxMin = p.lx;
+    if (p.lx > lxMax) lxMax = p.lx;
+    if (p.ly < lyMin) lyMin = p.ly;
+    if (p.ly > lyMax) lyMax = p.ly;
+  }
+  const quads = pts.map(p => ({
+    sx: p.s[0], sy: p.s[1],
+    u: (p.lx - lxMin) / (lxMax - lxMin) * BMP_W,
+    v: (lyMax - p.ly) / (lyMax - lyMin) * BMP_H
+  }));
+  // 两三角形（0-1-2 和 0-2-3，保持绕序）
+  drawTri(g, bmp, quads[0], quads[1], quads[2]);
+  drawTri(g, bmp, quads[0], quads[2], quads[3]);
+}
+
+function drawTri(g, bmp, a, b, c) {
+  // 纹理三角形：仿射变换 (u,v)->(x,y)，a/b/c 含 {sx,sy,u,v}
+  const xa=a.sx, ya=a.sy, xb=b.sx, yb=b.sy, xc=c.sx, yc=c.sy;
+  const ua=a.u, va=a.v, ub=b.u, vb=b.v, uc=c.u, vc=c.v;
+  const det = (ub-ua)*(vc-va) - (uc-ua)*(vb-va);
+  if (Math.abs(det) < 1e-6) return;
+  const m11 = ((xb-xa)*(vc-va) - (xc-xa)*(vb-va)) / det;
+  const m12 = ((ub-ua)*(xc-xa) - (uc-ua)*(xb-xa)) / det;
+  const m21 = ((yb-ya)*(vc-va) - (yc-ya)*(vb-va)) / det;
+  const m22 = ((ub-ua)*(yc-ya) - (uc-ua)*(yb-ya)) / det;
+  const tx = xa - m11*ua - m12*va;
+  const ty = ya - m21*ua - m22*va;
+  g.save();
+  g.beginPath();
+  g.moveTo(a.sx, a.sy); g.lineTo(b.sx, b.sy); g.lineTo(c.sx, c.sy); g.closePath();
+  g.clip();
+  g.transform(m11, m21, m12, m22, tx, ty);
+  g.drawImage(bmp, 0, 0);
+  g.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, SCREEN_W, SCREEN_H);
+  ctx.save();
+  ctx.translate(CX, CY); ctx.scale(zoom, zoom); ctx.translate(-CX, -CY);
+
+  // 参考网格
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 6; i++) {
+    const x = CX-320+i*128, y = CY-240+i*96;
+    ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,SCREEN_H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(SCREEN_W,y); ctx.stroke();
+  }
+
+  renderPanels();
+  for (let p = 0; p < 3; p++) {
+    const off = X_OFFSETS[p], isCenter = (p === 1);
+    const spts = screenCorners(off, isCenter);
+    if (spts.length >= 4) {
+      drawPanelQuad(ctx, panels[p].c, spts);
+    }
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = '#333'; ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, SCREEN_W-1, SCREEN_H-1);
+  infoEl.textContent = `yaw ${yaw.toFixed(1)}° pitch ${pitch.toFixed(1)}°  (转头角度)`;
+}
+
+// proj 重载：需要面板局部坐标（lx,ly 是面板局部，直接转世界）
+function projLocal(xOff, isCenter, lx, ly) {
+  const angle = isCenter ? 0 : (xOff < 0 ? -TABLE_ANGLE : TABLE_ANGLE);
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const hingeX = isCenter ? 0 : (xOff < 0 ? -(TABLE_W/2+TABLE_GAP) : (TABLE_W/2+TABLE_GAP));
+  let wx, wz;
+  if (isCenter) { wx = lx; wz = TABLE_DEPTH; }
+  else { wx = hingeX + lx*ca; wz = TABLE_DEPTH - lx*sa; }
+  return proj(wx, ly, wz);
+}
+// 修正 panelCorners 返回：把局部角点转屏幕
+function screenCorners(xOff, isCenter) {
+  const cs = panelCorners(xOff, isCenter);
+  const spts = [];
+  for (const c of cs) {
+    const s = projLocal(xOff, isCenter, c.lx, c.ly);
+    if (s) spts.push({ lx: c.lx, ly: c.ly, s });
+  }
+  return spts;
+}
+
+// ── 交互 ──
+function lookAt(deg) {
+  if (rotAnim) cancelAnimationFrame(rotAnim);
+  const start = yaw, target = deg, t0 = performance.now(), dur = 500;
+  function step(t) {
+    const k = Math.min(1, (t-t0)/dur);
+    const e = 1 - Math.pow(1-k, 3);
+    yaw = start + (target-start)*e;
+    draw();
+    if (k < 1) rotAnim = requestAnimationFrame(step);
+    else rotAnim = null;
+  }
+  rotAnim = requestAnimationFrame(step);
+}
+
+const vp = document.querySelector('.viewport');
+vp.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+window.addEventListener('mousemove', e => {
+  if (!dragging) return;
+  yaw += (e.clientX-lastX)*0.3;
+  pitch += (e.clientY-lastY)*0.3;
+  pitch = Math.max(-60, Math.min(60, pitch));
+  lastX = e.clientX; lastY = e.clientY;
+  draw();
+});
+window.addEventListener('mouseup', () => dragging = false);
+vp.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoom = Math.max(0.4, Math.min(2.5, zoom - e.deltaY*0.001));
+  draw();
+}, { passive: false });
+window.addEventListener('keydown', e => {
+  if (e.key==='r'||e.key==='R') { yaw=0; pitch=0; zoom=1; draw(); }
+  if (e.key==='1') lookAt(-45);
+  if (e.key==='2') lookAt(0);
+  if (e.key==='3') lookAt(45);
+});
+
+// 初始（支持 URL 参数 ?yaw=xx 设置初始视角，供测试）
+const qs = new URLSearchParams(location.search);
+if (qs.get('yaw')) yaw = parseFloat(qs.get('yaw'));
+if (qs.get('pitch')) pitch = parseFloat(qs.get('pitch'));
+renderPanels();
+draw();
+// 调试输出：三个面板四角投影（供 headless 验证）
+window.__debug = { yaw, pitch, corners: {} };
+for (let p = 0; p < 3; p++) {
+  const off = X_OFFSETS[p], isCenter = (p === 1);
+  window.__debug.corners[p] = screenCorners(off, isCenter).map(pt => ({
+    sx: +pt.s[0].toFixed(1), sy: +pt.s[1].toFixed(1)
+  }));
+}
+document.body.setAttribute('data-debug', JSON.stringify(window.__debug));
+</script>
+</body>
+</html>
