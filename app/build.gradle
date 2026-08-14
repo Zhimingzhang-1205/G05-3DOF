@@ -29,7 +29,7 @@ android {
 
     buildTypes {
         debug {
-            signingConfig signingConfigs.platform
+            // signingConfig signingConfigs.platform  // platform keystore only exists on original dev machine
         }
         release {
             minifyEnabled false
@@ -44,7 +44,7 @@ android {
 
     sourceSets {
         main {
-            java.srcDirs += ['/Users/zhangzhiming/G05-3DOF/opencv-src']
+            java.srcDirs += ['../opencv-src']
         }
     }
 }
